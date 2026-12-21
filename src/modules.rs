@@ -77,10 +77,11 @@ impl Module {
         }
         syms.sort_by_key(|s| s.0);
         let mut got_names = HashMap::new();
-        if let Some(rels) = obj.dynamic_relocations() {
+        if let (Some(rels), Some(dynsyms)) = (obj.dynamic_relocations(), obj.dynamic_symbol_table()) {
+            use object::ObjectSymbolTable;
             for (off, rel) in rels {
                 if let object::RelocationTarget::Symbol(idx) = rel.target() {
-                    if let Ok(sym) = obj.symbol_by_index(idx) {
+                    if let Ok(sym) = dynsyms.symbol_by_index(idx) {
                         if let Ok(n) = sym.name() {
                             got_names.insert(off.wrapping_add(bias), n.split('@').next().unwrap_or(n).to_string());
                         }

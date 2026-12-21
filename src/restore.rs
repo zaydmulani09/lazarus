@@ -85,6 +85,13 @@ unsafe fn child_main(c: &mut ChildPlan) -> ! {
         let mut all: libc::sigset_t = std::mem::zeroed();
         libc::sigfillset(&mut all);
         libc::sigprocmask(libc::SIG_SETMASK, &all, std::ptr::null_mut());
+        for sig in 1..65 {
+            if sig != libc::SIGKILL && sig != libc::SIGSTOP {
+                libc::signal(sig, libc::SIG_DFL);
+            }
+        }
+        let ss = libc::stack_t { ss_sp: std::ptr::null_mut(), ss_flags: libc::SS_DISABLE, ss_size: 0 };
+        libc::sigaltstack(&ss, std::ptr::null_mut());
         libc::setsid();
         if let Some(cwd) = &c.cwd {
             libc::chdir(cwd.as_ptr());
@@ -610,8 +617,13 @@ fn drive(
                     }
                 }
                 let rc = rem.syscall(libc::SYS_arch_prctl, &[0x2003, vdso - delta])?;
-                if rc < 0 {
-                    notes.push(format!("could not move vdso to {vdso:#x}: {}", std::io::Error::from_raw_os_error(-rc as i32)));
+                let maps = std::fs::read_to_string(format!("/proc/{child}/maps")).unwrap_or_default();
+                let placed = maps.lines().any(|l| l.ends_with("[vdso]") && l.starts_with(&format!("{vdso:x}-")));
+                if rc < 0 || !placed {
+                    bail!(
+                        "could not place the vdso at {vdso:#x} ({}); is the core from this kernel?",
+                        if rc < 0 { std::io::Error::from_raw_os_error(-rc as i32).to_string() } else { "kernel chose another address".into() }
+                    );
                 }
             }
             None => notes.push("this kernel has no vdso; skipped".into()),
@@ -819,6 +831,10 @@ fn drive(
             }
         }
         ptrace::setregs(tid, &r)?;
+        if std::env::var("LAZARUS_TRACE").is_ok() {
+            let back = ptrace::getregs(tid)?;
+            eprintln!("finish tid {tid} idx {idx} rip {:#x} back {:#x} rsp {:#x} base.rip {:#x}", r[reg::RIP], back[reg::RIP], back[reg::RSP], base[reg::RIP]);
+        }
         Ok(())
     };
     for (i, tid, r) in &threads {

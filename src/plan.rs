@@ -85,8 +85,25 @@ fn perms_prot(perms: &str) -> i32 {
     p
 }
 
+pub fn vvar_size() -> u64 {
+    let s = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+    let mut vdso = 0;
+    let mut vvar = u64::MAX;
+    for l in s.lines() {
+        let range = l.split_whitespace().next().unwrap_or("");
+        let start = range.split('-').next().and_then(|a| u64::from_str_radix(a, 16).ok()).unwrap_or(0);
+        if l.ends_with("[vdso]") {
+            vdso = start;
+        } else if l.contains("[vvar") {
+            vvar = vvar.min(start);
+        }
+    }
+    if vdso != 0 && vvar < vdso { vdso - vvar } else { 0x4000 }
+}
+
 pub fn vmas(core: &Core, space: &Space, man: Option<&Manifest>) -> Vec<Vma> {
     let vdso = core.auxv_get(AT_SYSINFO_EHDR).unwrap_or(0);
+    let vvar_start = vdso.saturating_sub(vvar_size());
     let leader = &core.threads[core.leader()];
     let rsp = leader.regs[reg::RSP];
     let mut out: Vec<Vma> = vec![];
@@ -114,7 +131,7 @@ pub fn vmas(core: &Core, space: &Space, man: Option<&Manifest>) -> Vec<Vma> {
             } else {
                 Kind::File { path: f.path.clone(), offset: f.offset, shared, writable: prot & libc::PROT_WRITE != 0 }
             }
-        } else if vdso != 0 && end <= vdso && vdso - end < 0x10000 && s.filesz == 0 && label.is_empty() && prot & libc::PROT_WRITE == 0 {
+        } else if vdso != 0 && start >= vvar_start && end <= vdso && label.is_empty() && prot & libc::PROT_WRITE == 0 {
             Kind::Vvar
         } else {
             Kind::Anon { shared, stack: rsp >= start && rsp < end || label == "[stack]" }
