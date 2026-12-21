@@ -92,6 +92,24 @@ lazarus
 
 `kvserver` is the small epoll server in `tests/servers/kvserver.c`. Its `CRASH` command writes through a NULL pointer three calls below the event loop.
 
+### A Python interpreter
+
+CPython's `http.server` is single threaded and keeps its listening socket on fd 3, so one flag is enough. `tests/servers/pyserver.py` keeps a dict and a 50,000 item list in memory:
+
+```
+$ python3 pyserver.py 22121 &
+$ curl -s "127.0.0.1:22121/set?name=lazarus"; curl -s "127.0.0.1:22121/fill?n=50000"
+{"ok": true}{"ok": 50000}
+$ kill -SEGV $!
+Segmentation fault      (core dumped) python3 pyserver.py 22121
+$ lazarus core --fd 3=listen:127.0.0.1:22121,block
+lazarus: pid 1893 is running again (was 1881) (1 threads, 45.4 MiB mapped, 20.8 MiB copied from core, 96 files remapped) in 45.7 ms
+$ curl -s 127.0.0.1:22121/stats
+{"pid": 1893, "hits": 3, "keys": 1, "big": 50000}
+```
+
+The interpreter, its heap and the objects in it carry on as if nothing happened; the pid changed here only because the shell had not reaped the old one yet.
+
 ### gcore, no manifest, fds given by hand
 
 ```
@@ -207,7 +225,7 @@ With the core_pattern hook installed with `-r -k`, `kvserver` was back 4.6 to 8.
 
 ## Tests
 
-`tests/integration.rs` drives real programs: the C server built from `tests/servers/kvserver.c`, `gcore`, kernel cores from `kill -SEGV`, a NULL dereference and a failed `assert`, `lazarus dump`, `--lazy`, a new pid with threads, CPython's `http.server`, redis, a `systemd-coredump` style fd list, and the core_pattern hook under load. The hook test changes the system-wide `kernel.core_pattern`, so it only runs when `LAZARUS_TEST_CORE_PATTERN=1` is set.
+`tests/integration.rs` drives real programs: the C server built from `tests/servers/kvserver.c`, `gcore`, kernel cores from `kill -SEGV`, a NULL dereference and a failed `assert`, `lazarus dump`, `--lazy`, a new pid with threads, a unix listening socket and a timerfd, CPython's `http.server`, redis (its `DEBUG DIGEST` over the whole dataset must match before and after), a `systemd-coredump` style fd list, and the core_pattern hook under load. The hook test changes the system-wide `kernel.core_pattern`, so it only runs when `LAZARUS_TEST_CORE_PATTERN=1` is set.
 
 ```
 sudo LAZARUS_TEST_CORE_PATTERN=1 cargo test --release -- --test-threads=1
