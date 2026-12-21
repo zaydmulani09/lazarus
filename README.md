@@ -108,7 +108,7 @@ $ curl -s 127.0.0.1:22121/stats
 {"pid": 1893, "hits": 3, "keys": 1, "big": 50000}
 ```
 
-The interpreter, its heap and the objects in it carry on as if nothing happened; the pid changed here only because the shell had not reaped the old one yet.
+The interpreter, its heap and the objects in it carry on as if nothing happened; the pid changed in this run because `/proc/1881` still existed when lazarus started, and lazarus only reuses a pid that is free.
 
 ### gcore, no manifest, fds given by hand
 
