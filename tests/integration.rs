@@ -238,6 +238,8 @@ fn gcore_roundtrip_same_pid() {
         &dir,
     );
     assert!(out.contains("with its original pid"), "{out}");
+    eprintln!("{}", lazarus(&["inspect", &core], &dir));
+    eprintln!("{out}");
     wait_port(port, true);
     let r = talk(port, &["GET name", "INCR", "PID"]);
     assert_eq!(r, vec!["lazarus".to_string(), "3".into(), pid.to_string()]);
