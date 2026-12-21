@@ -653,6 +653,9 @@ fn drive(
     buf[100..104].copy_from_slice(&(exe_helper.map(|x| x as u32).unwrap_or(u32::MAX)).to_le_bytes());
     ptrace::mem_write(child, scratch, &buf)?;
     ptrace::mem_write(child, auxv_addr, auxv)?;
+    if std::env::var("LAZARUS_TRACE").is_ok() {
+        eprintln!("layout {:x?}", layout);
+    }
     let rc = rem.syscall(libc::SYS_prctl, &[libc::PR_SET_MM as u64, 14, scratch, 104, 0])?;
     if rc < 0 {
         buf[100..104].copy_from_slice(&u32::MAX.to_le_bytes());

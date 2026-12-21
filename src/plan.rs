@@ -270,6 +270,19 @@ pub fn layout(core: &Core, space: &Space, man: Option<&Manifest>, vmas: &[Vma]) 
             }
         }
     }
+    if let Some(stack) = vmas.iter().find(|v| matches!(v.kind, Kind::Anon { stack: true, .. })) {
+        let inside = |a: u64| a >= stack.start && a <= stack.end;
+        if !inside(l.env_start) || !inside(l.env_end) || l.env_end < l.env_start {
+            l.env_start = 0;
+            l.env_end = 0;
+        }
+        if !inside(l.arg_start) {
+            l.arg_start = 0;
+            l.arg_end = 0;
+        } else if !inside(l.arg_end) || l.arg_end < l.arg_start || (l.env_start != 0 && l.arg_end > l.env_start) {
+            l.arg_end = if l.env_start > l.arg_start { l.env_start } else { l.arg_start };
+        }
+    }
     if l.arg_start == 0 {
         l.arg_start = l.start_stack;
         l.arg_end = l.start_stack;
