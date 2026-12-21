@@ -24,6 +24,8 @@ jobs:
           uname -r
       - name: Build
         run: cargo build --release
+      - name: Diagnose gcore and restore on this runner
+        run: sudo bash scripts/ci-diag.sh
       - name: Integration tests
         run: |
           for i in 1 2 3; do
