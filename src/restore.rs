@@ -810,7 +810,9 @@ fn drive(
                     && cmp.len() >= 4096
                     && data[..4096] != cmp[..4096]
                 {
-                    notes.push(format!("{path} changed on disk since the core was written; the process may crash"));
+                    notes.push(format!(
+                        "{path} changed on disk since the core was written; the process may crash"
+                    ));
                 }
                 write_runs(&mem, v.start, data, Some(&cmp), &mut stats)?;
             }
