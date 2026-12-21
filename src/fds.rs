@@ -231,7 +231,7 @@ pub fn prepare(specs: &[Fd], notes: &mut Vec<String>) -> Result<(Vec<Prepared>, 
             continue;
         }
         let nb = (f.flags as i32) & libc::O_NONBLOCK != 0;
-        let mut push = |fd: RawFd, what: String, out: &mut Vec<Prepared>| {
+        let push = |fd: RawFd, what: String, out: &mut Vec<Prepared>| {
             out.push(Prepared { target: f.fd, fd, cloexec: f.cloexec, what });
         };
         if f.stolen > 0 {
@@ -261,7 +261,7 @@ pub fn prepare(specs: &[Fd], notes: &mut Vec<String>) -> Result<(Vec<Prepared>, 
                     set_nonblock(fd, nb);
                     push(fd, format!("tcp {} -> {} (peer gone, reads EOF)", f.local, f.peer), &mut out);
                 }
-                "unix" => {
+                "unix" | "socket" => {
                     let ty = if f.sotype == 0 { libc::SOCK_STREAM } else { f.sotype };
                     let partner = if f.peer_inode != 0 {
                         specs.iter().find(|o| o.fd != f.fd && o.kind == "unix" && o.inode == f.peer_inode)

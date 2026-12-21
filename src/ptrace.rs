@@ -145,7 +145,6 @@ impl Remote {
         for (i, a) in args.iter().enumerate() {
             r[slots[i]] = *a;
         }
-        if std::env::var("LAZARUS_TRACE").is_ok() { eprintln!("rsys {} {:x?}", nr, args); }
         setregs(self.tid, &r)?;
         loop {
             singlestep(self.tid)?;

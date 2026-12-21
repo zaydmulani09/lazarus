@@ -103,7 +103,7 @@ pub fn run(o: &HandlerOpts) -> Result<()> {
     let stolen: Vec<(i32, RawFd)> = man.fds.iter().filter(|f| f.stolen > 0).map(|f| (f.fd, f.stolen)).collect();
     man.save(&format!("{core_path}.lazarus.json"))?;
     let size = copy_stdin(&core_path, u64::MAX)?;
-    log(&o.dir, &format!("pid {pid} ({comm}) dumped {size} bytes to {core_path}, {} fds recorded", man.fds.len()));
+    log(&o.dir, &format!("pid {pid} ({comm}) dumped {size} bytes to {core_path}, {} fds recorded, {} listening sockets kept open", man.fds.len(), stolen.len()));
     if !o.revive {
         return Ok(());
     }
@@ -131,6 +131,7 @@ pub fn run(o: &HandlerOpts) -> Result<()> {
         wait: false,
         stolen,
         quiet: true,
+        systemd_fds: None,
     };
     match restore::restore(&opts) {
         Ok(newpid) => log(&o.dir, &format!("pid {pid} revived as {newpid} after {:.1} ms", start.elapsed().as_secs_f64() * 1000.0)),

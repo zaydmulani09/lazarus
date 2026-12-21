@@ -303,6 +303,11 @@ pub fn is_fault(signo: i32, code: i32) -> bool {
 fn restart_syscall(regs: &mut [u64; 27]) -> String {
     let orig = regs[reg::ORIG_RAX] as i64;
     let rax = regs[reg::RAX] as i64;
+    if orig == 219 {
+        regs[reg::RAX] = (-(libc::EINTR as i64)) as u64;
+        regs[reg::ORIG_RAX] = u64::MAX;
+        return "interrupted restart_syscall, returning EINTR".into();
+    }
     if orig >= 0 && (RESTART.contains(&rax) || rax == -(libc::EINTR as i64)) {
         regs[reg::RAX] = orig as u64;
         regs[reg::RIP] -= 2;
@@ -330,6 +335,7 @@ pub fn syscall_name(nr: i64) -> &'static str {
         62 => "kill",
         200 => "tkill",
         202 => "futex",
+        219 => "restart_syscall",
         230 => "clock_nanosleep",
         232 => "epoll_wait",
         234 => "tgkill",

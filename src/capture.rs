@@ -158,20 +158,8 @@ fn steal(pfd: i32, fd: i32) -> i32 {
     unsafe { libc::syscall(libc::SYS_pidfd_getfd, pfd, fd, 0) as i32 }
 }
 
-pub fn fds(pid: i32, keep: bool) -> Result<Vec<Fd>> {
-    let net = net_table(pid);
-    let pfd = pidfd(pid);
-    let mut out = vec![];
-    let dir = std::fs::read_dir(format!("/proc/{pid}/fd")).with_context(|| format!("read /proc/{pid}/fd"))?;
-    let mut nums: Vec<i32> = dir.flatten().filter_map(|e| e.file_name().to_string_lossy().parse().ok()).collect();
-    nums.sort();
-    for n in nums {
-        let target = match std::fs::read_link(format!("/proc/{pid}/fd/{n}")) {
-            Ok(t) => t.to_string_lossy().into_owned(),
-            Err(_) => continue,
-        };
-        let info = read(&format!("/proc/{pid}/fdinfo/{n}"));
-        let mut f = Fd { fd: n, target: target.clone(), ..Default::default() };
+pub fn parse_fdinfo(n: i32, target: &str, info: &str) -> Fd {
+        let mut f = Fd { fd: n, target: target.to_string(), ..Default::default() };
         for l in info.lines() {
             if let Some(v) = l.strip_prefix("pos:") {
                 f.pos = v.trim().parse().unwrap_or(0);
@@ -205,7 +193,72 @@ pub fn fds(pid: i32, keep: bool) -> Result<Vec<Fd>> {
                 f.epoll.push(t);
             }
         }
-        f.cloexec = f.flags & libc::O_CLOEXEC as u32 != 0;
+    f.cloexec = f.flags & libc::O_CLOEXEC as u32 != 0;
+    f
+}
+
+pub fn systemd_fds(text: &str) -> Vec<Fd> {
+    let text = text.trim_start();
+    let text = text.strip_prefix("COREDUMP_OPEN_FDS=").unwrap_or(text);
+    let mut out = vec![];
+    for block in text.split("\n\n") {
+        let mut lines = block.lines().map(|l| l.trim_start());
+        let head = match lines.next() {
+            Some(h) => h,
+            None => continue,
+        };
+        let (num, target) = match head.split_once(':') {
+            Some((a, b)) => (a, b),
+            None => continue,
+        };
+        let n: i32 = match num.trim().parse() {
+            Ok(n) => n,
+            Err(_) => continue,
+        };
+        let info: Vec<&str> = lines.collect();
+        let mut f = parse_fdinfo(n, target, &info.join("\n"));
+        if let Some(ino) = target.strip_prefix("socket:[").and_then(|s| s.strip_suffix(']')) {
+            f.inode = ino.parse().unwrap_or(0);
+            f.kind = "socket".into();
+        } else if let Some(ino) = target.strip_prefix("pipe:[").and_then(|s| s.strip_suffix(']')) {
+            f.kind = "pipe".into();
+            f.inode = ino.parse().unwrap_or(0);
+        } else if target == "anon_inode:[eventpoll]" {
+            f.kind = "epoll".into();
+        } else if target == "anon_inode:[eventfd]" {
+            f.kind = "eventfd".into();
+        } else if target == "anon_inode:[timerfd]" {
+            f.kind = "timerfd".into();
+        } else if target == "anon_inode:[signalfd]" {
+            f.kind = "signalfd".into();
+        } else if target.starts_with("/dev/") {
+            f.kind = "chr".into();
+            f.path = target.to_string();
+        } else if target.starts_with('/') {
+            f.kind = "file".into();
+            f.path = target.to_string();
+        } else {
+            f.kind = "other".into();
+        }
+        out.push(f);
+    }
+    out
+}
+
+pub fn fds(pid: i32, keep: bool) -> Result<Vec<Fd>> {
+    let net = net_table(pid);
+    let pfd = pidfd(pid);
+    let mut out = vec![];
+    let dir = std::fs::read_dir(format!("/proc/{pid}/fd")).with_context(|| format!("read /proc/{pid}/fd"))?;
+    let mut nums: Vec<i32> = dir.flatten().filter_map(|e| e.file_name().to_string_lossy().parse().ok()).collect();
+    nums.sort();
+    for n in nums {
+        let target = match std::fs::read_link(format!("/proc/{pid}/fd/{n}")) {
+            Ok(t) => t.to_string_lossy().into_owned(),
+            Err(_) => continue,
+        };
+        let info = read(&format!("/proc/{pid}/fdinfo/{n}"));
+        let mut f = parse_fdinfo(n, &target, &info);
         if let Some(ino) = target.strip_prefix("socket:[").and_then(|s| s.strip_suffix(']')) {
             let ino: u64 = ino.parse().unwrap_or(0);
             f.inode = ino;

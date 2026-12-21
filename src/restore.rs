@@ -4,10 +4,10 @@ use crate::manifest::{Fd, Manifest};
 use crate::modules::Space;
 use crate::plan::{self, Kind, Mode, Resume, Vma};
 use crate::ptrace::{self, Remote};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use std::ffi::CString;
 use std::fs::File;
-use std::os::fd::{AsRawFd, IntoRawFd, RawFd};
+use std::os::fd::{IntoRawFd, RawFd};
 use std::os::unix::fs::FileExt;
 use std::time::Instant;
 
@@ -26,6 +26,7 @@ pub struct Opts {
     pub wait: bool,
     pub stolen: Vec<(i32, RawFd)>,
     pub quiet: bool,
+    pub systemd_fds: Option<String>,
 }
 
 const PAGE: u64 = 4096;
@@ -205,6 +206,18 @@ fn clone_child(want_pid: Option<i32>) -> Result<(i32, bool)> {
 
 fn fd_specs(core: &Core, man: Option<&Manifest>, opts: &Opts, notes: &mut Vec<String>) -> Result<Vec<Fd>> {
     let mut specs: Vec<Fd> = man.map(|m| m.fds.clone()).unwrap_or_default();
+    if let Some(p) = &opts.systemd_fds {
+        let text = std::fs::read_to_string(p).with_context(|| format!("read {p}"))?;
+        let sd = crate::capture::systemd_fds(&text);
+        if sd.is_empty() {
+            bail!("{p}: no file descriptors found in systemd-coredump format");
+        }
+        for f in sd {
+            if !specs.iter().any(|s| s.fd == f.fd) {
+                specs.push(f);
+            }
+        }
+    }
     for (target, fd) in &opts.stolen {
         if let Some(s) = specs.iter_mut().find(|s| s.fd == *target) {
             s.stolen = *fd;
@@ -229,7 +242,7 @@ fn fd_specs(core: &Core, man: Option<&Manifest>, opts: &Opts, notes: &mut Vec<St
             }
         }
     }
-    if man.is_none() && opts.fds.is_empty() {
+    if man.is_none() && opts.fds.is_empty() && opts.systemd_fds.is_none() {
         notes.push(format!(
             "no fd manifest for pid {}: only stdio was recreated (use --fd or `lazarus capture`)",
             core.pid()
@@ -323,12 +336,14 @@ pub fn restore(opts: &Opts) -> Result<i32> {
     let space = Space::new(&core);
     let vmas = plan::vmas(&core, &space, man.as_ref());
     let layout = plan::layout(&core, &space, man.as_ref(), &vmas);
-    let leader_idx = core.leader();
     let mut resumes: Vec<Resume> = vec![];
     for i in 0..core.threads.len() {
         let mmask = man.as_ref().and_then(|m| m.threads.iter().find(|t| t.tid == core.threads[i].tid).map(|t| t.sigblk));
         let r = plan::resume_for(&core, &space, i, opts.mode, opts.retval as u64, mmask)?;
         resumes.push(r);
+    }
+    if !core.threads.iter().any(|t| t.tid == pid) {
+        notes.push(format!("the core has no main thread (tid {pid}): it exited before the dump, so whatever it ran is not coming back"));
     }
     let comm = core.psinfo.as_ref().map(|p| p.fname.clone()).unwrap_or_default();
     say(format!(
@@ -464,14 +479,13 @@ pub fn restore(opts: &Opts) -> Result<i32> {
     }
     say(format!(
         "lazarus: pid {child} is running again{} ({} threads, {:.1} MiB mapped, {:.1} MiB copied from core, {} files remapped) in {:.1} ms",
-        if same { " with its original pid" } else if child != pid { format!(" (was {pid})").leak() } else { "" },
+        if same { " with its original pid".to_string() } else { format!(" (was {pid})") },
         core.threads.len(),
         stats.mapped as f64 / 1048576.0,
         stats.written as f64 / 1048576.0,
         stats.files,
         elapsed.as_secs_f64() * 1000.0
     ));
-    let _ = leader_idx;
     if opts.wait {
         let mut st = 0;
         unsafe { libc::waitpid(child, &mut st, 0) };
@@ -653,9 +667,6 @@ fn drive(
     buf[100..104].copy_from_slice(&(exe_helper.map(|x| x as u32).unwrap_or(u32::MAX)).to_le_bytes());
     ptrace::mem_write(child, scratch, &buf)?;
     ptrace::mem_write(child, auxv_addr, auxv)?;
-    if std::env::var("LAZARUS_TRACE").is_ok() {
-        eprintln!("layout {:x?}", layout);
-    }
     let rc = rem.syscall(libc::SYS_prctl, &[libc::PR_SET_MM as u64, 14, scratch, 104, 0])?;
     if rc < 0 {
         buf[100..104].copy_from_slice(&u32::MAX.to_le_bytes());
@@ -714,6 +725,16 @@ fn drive(
     }
     for (i, r) in &all {
         let t = &core.threads[*i];
+        let fs = t.regs[reg::FS_BASE];
+        let tid_off = [0x2d0u64].into_iter().chain((0..0x800u64).step_by(4)).find(|o| {
+            core.read(fs + o, 4).map(|b| i32::from_le_bytes(b.try_into().unwrap()) == t.tid).unwrap_or(false)
+        });
+        if let Some(off) = tid_off {
+            if r.tid != t.tid {
+                ptrace::mem_write(child, fs + off, &r.tid.to_le_bytes())?;
+            }
+            r.syscall(libc::SYS_set_tid_address, &[fs + off])?;
+        }
         if let Some(off) = rseq {
             let area = (t.regs[reg::FS_BASE] as i64 + off) as u64;
             let mut rc = r.syscall(libc::SYS_rseq, &[area, 32, 0, 0x53053053])?;
@@ -724,24 +745,18 @@ fn drive(
                 rseq_fail = Some(rc);
             }
         }
-        if let Some(m) = man {
-            if let Some(ti) = m.threads.iter().find(|x| x.tid == t.tid) {
-                if ti.altstack_size > 0 && ti.altstack_flags & libc::SS_DISABLE == 0 {
-                    let mut ss = [0u8; 24];
-                    ss[0..8].copy_from_slice(&ti.altstack_sp.to_le_bytes());
-                    ss[16..24].copy_from_slice(&ti.altstack_size.to_le_bytes());
-                    ptrace::mem_write(child, scratch + 0xc0, &ss)?;
-                    r.syscall(libc::SYS_sigaltstack, &[scratch + 0xc0, 0])?;
-                }
-                if *i != leader_idx || !comm.is_empty() {
-                    set_name(r, if ti.comm.is_empty() { &comm } else { &ti.comm })?;
-                }
-            } else if *i == leader_idx {
-                set_name(r, &comm)?;
+        let ti = man.and_then(|m| m.threads.iter().find(|x| x.tid == t.tid));
+        if let Some(ti) = ti {
+            if ti.altstack_size > 0 && ti.altstack_flags & libc::SS_DISABLE == 0 {
+                let mut ss = [0u8; 24];
+                ss[0..8].copy_from_slice(&ti.altstack_sp.to_le_bytes());
+                ss[16..24].copy_from_slice(&ti.altstack_size.to_le_bytes());
+                ptrace::mem_write(child, scratch + 0xc0, &ss)?;
+                r.syscall(libc::SYS_sigaltstack, &[scratch + 0xc0, 0])?;
             }
-        } else if *i == leader_idx {
-            set_name(r, &comm)?;
         }
+        let name = ti.map(|x| x.comm.clone()).filter(|c| !c.is_empty()).unwrap_or_else(|| comm.clone());
+        set_name(r, &name)?;
     }
     if let Some(rc) = rseq_fail {
         notes.push(format!("rseq re-registration failed ({})", std::io::Error::from_raw_os_error(-rc as i32)));
@@ -802,7 +817,6 @@ fn drive(
         rem.syscall(libc::SYS_prctl, &[libc::PR_SET_DUMPABLE as u64, 1])?;
     }
     rem.syscall(libc::SYS_close_range, &[helper_lo as u64, u32::MAX as u64, 0])?;
-    let _ = helpers;
     for (i, r) in &all {
         if *i == leader_idx {
             continue;
@@ -834,10 +848,6 @@ fn drive(
             }
         }
         ptrace::setregs(tid, &r)?;
-        if std::env::var("LAZARUS_TRACE").is_ok() {
-            let back = ptrace::getregs(tid)?;
-            eprintln!("finish tid {tid} idx {idx} rip {:#x} back {:#x} rsp {:#x} base.rip {:#x}", r[reg::RIP], back[reg::RIP], back[reg::RSP], base[reg::RIP]);
-        }
         Ok(())
     };
     for (i, tid, r) in &threads {
@@ -848,10 +858,6 @@ fn drive(
         ptrace::detach(*tid, 0)?;
     }
     ptrace::detach(child, 0)?;
-    let _ = anyhow!("");
     Ok(stats)
 }
 
-pub fn stolen_fd_owner() -> Option<RawFd> {
-    None.map(|f: File| f.as_raw_fd())
-}

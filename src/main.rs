@@ -30,6 +30,7 @@ usage:
 
 restore options:
   -m, --manifest FILE     fd manifest (default: CORE.lazarus.json or lazarus-PID.json next to CORE)
+  --systemd-fds FILE      open fds recorded by systemd-coredump (the COREDUMP_OPEN_FDS field)
   --fd N=SPEC             recreate fd N: listen:HOST:PORT, listen:unix:PATH, udp:HOST:PORT,
                           epoll:FD[/EVENTS[/DATA]][+FD...], file:PATH[@POS], dead-tcp,
                           eventfd, pipe-eof, null, inherit  (append ,block for blocking)
@@ -186,12 +187,14 @@ fn run() -> Result<()> {
                 wait: false,
                 stolen: vec![],
                 quiet: false,
+                systemd_fds: None,
             };
             let mut i = start;
             while i < args.len() {
                 let a = args[i].as_str();
                 match a {
                     "-m" | "--manifest" => o.manifest = Some(take(&args, &mut i, a)?),
+                    "--systemd-fds" => o.systemd_fds = Some(take(&args, &mut i, a)?),
                     "--fd" => o.fds.push(take(&args, &mut i, a)?),
                     "--resume" => o.mode = parse_mode(&take(&args, &mut i, a)?)?,
                     "--retval" => o.retval = take(&args, &mut i, a)?.parse()?,
