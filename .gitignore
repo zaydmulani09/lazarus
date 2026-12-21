@@ -1,0 +1,6 @@
+target/
+*.core
+core
+core.*
+!src/core.rs
+/tmp/
