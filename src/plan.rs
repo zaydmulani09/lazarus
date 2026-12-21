@@ -387,7 +387,7 @@ pub fn is_fault(signo: i32, code: i32) -> bool {
         signo,
         libc::SIGSEGV | libc::SIGBUS | libc::SIGILL | libc::SIGFPE
     ) && code > 0
-        || signo == libc::SIGABRT
+        || signo == libc::SIGABRT && code != 0
 }
 
 fn restart_syscall(regs: &mut [u64; 27]) -> String {
