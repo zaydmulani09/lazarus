@@ -156,7 +156,16 @@ pub fn run(o: &HandlerOpts) -> Result<()> {
     if child != 0 {
         return Ok(());
     }
-    unsafe { libc::setsid() };
+    unsafe {
+        let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
+        if null >= 0 {
+            libc::dup2(null, 0);
+            if null != 0 {
+                libc::close(null);
+            }
+        }
+        libc::setsid();
+    }
     let start = std::time::Instant::now();
     while std::path::Path::new(&format!("/proc/{pid}")).exists()
         && start.elapsed().as_millis() < 3000
