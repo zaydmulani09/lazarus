@@ -62,6 +62,7 @@ impl std::ops::Deref for Dir {
 }
 
 fn tempdir(name: &str) -> Dir {
+    server_bin();
     let d = std::env::temp_dir().join(format!("lazarus-test-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -539,6 +540,8 @@ fn redis_kill_segv() {
             "no",
             "--logfile",
             "redis.log",
+            "--enable-debug-command",
+            "yes",
         ])
         .arg("--dir")
         .arg(&*dir)
@@ -577,6 +580,8 @@ fn redis_kill_segv() {
         }
     }
     pipe.wait().unwrap();
+    let digest = cli(&["DEBUG", "DIGEST"]);
+    assert_eq!(digest.len(), 40, "{digest}");
     lazarus(
         &[
             "capture",
@@ -586,6 +591,7 @@ fn redis_kill_segv() {
         ],
         &dir,
     );
+    std::thread::sleep(Duration::from_millis(200));
     unsafe {
         libc::syscall(libc::SYS_tgkill, pid, pid, libc::SIGSEGV);
     }
@@ -593,6 +599,7 @@ fn redis_kill_segv() {
     wait_gone(pid);
     lazarus(&[core.to_str().unwrap()], &dir);
     wait_port(port, true);
+    assert_eq!(cli(&["DEBUG", "DIGEST"]), digest);
     assert_eq!(cli(&["GET", "greeting"]), "hello from the dead");
     assert_eq!(cli(&["INCR", "counter"]), "42");
     assert_eq!(cli(&["DBSIZE"]), "5002");
