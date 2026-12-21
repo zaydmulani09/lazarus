@@ -804,6 +804,14 @@ fn drive(
                 let mut cmp = vec![0u8; data.len()];
                 let n = fh.read_at(&mut cmp, *offset).unwrap_or(0);
                 cmp.truncate(n);
+                if *offset == 0
+                    && v.prot & libc::PROT_WRITE == 0
+                    && data.len() >= 4096
+                    && cmp.len() >= 4096
+                    && data[..4096] != cmp[..4096]
+                {
+                    notes.push(format!("{path} changed on disk since the core was written; the process may crash"));
+                }
                 write_runs(&mem, v.start, data, Some(&cmp), &mut stats)?;
             }
             Kind::Anon { shared, .. } => {
