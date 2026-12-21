@@ -40,7 +40,9 @@ fn log(dir: &str, msg: &str) {
 }
 
 fn copy_stdin(path: &str, limit: u64) -> Result<u64> {
+    use std::os::unix::fs::OpenOptionsExt;
     let mut out = std::fs::OpenOptions::new()
+        .mode(0o600)
         .create(true)
         .write(true)
         .truncate(true)
@@ -108,7 +110,10 @@ pub fn run(o: &HandlerOpts) -> Result<()> {
         let cwd = std::fs::read_link(format!("/proc/{pid}/cwd"))
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| "/".into());
-        let _ = copy_stdin(&format!("{cwd}/core"), limit);
+        let path = format!("{cwd}/core");
+        let owner = capture::basic(pid).map(|m| (m.uid, m.gid)).unwrap_or((0, 0));
+        let _ = copy_stdin(&path, limit);
+        let _ = std::os::unix::fs::chown(&path, Some(owner.0), Some(owner.1));
         return Ok(());
     }
     std::fs::create_dir_all(&o.dir)?;

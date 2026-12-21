@@ -249,7 +249,11 @@ pub fn write_core(fz: &Frozen, m: &Manifest, path: &str) -> Result<DumpStats> {
     eh[52..54].copy_from_slice(&64u16.to_le_bytes());
     eh[54..56].copy_from_slice(&56u16.to_le_bytes());
     eh[56..58].copy_from_slice(&(phnum as u16).to_le_bytes());
-    let mut f = File::create(path).with_context(|| format!("create {path}"))?;
+    let mut f = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(path)
+    }
+    .with_context(|| format!("create {path}"))?;
     f.write_all(&eh)?;
     f.write_all(&phdrs)?;
     f.write_all(&notes)?;

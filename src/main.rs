@@ -254,6 +254,9 @@ fn parse_mode(s: &str) -> Result<plan::Mode> {
 }
 
 fn main() {
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
     if let Err(e) = run() {
         eprintln!("lazarus: {e:#}");
         std::process::exit(1);
