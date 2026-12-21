@@ -34,9 +34,6 @@ pub struct FileMap {
 #[derive(Clone, Debug, Default)]
 pub struct Thread {
     pub tid: i32,
-    pub signo: i32,
-    pub cursig: i16,
-    pub sigpend: u64,
     pub sighold: u64,
     pub regs: [u64; 27],
     pub fpregs: Option<Vec<u8>>,
@@ -48,7 +45,6 @@ pub struct PsInfo {
     pub uid: u32,
     pub gid: u32,
     pub pid: i32,
-    pub ppid: i32,
     pub fname: String,
     pub psargs: String,
 }
@@ -56,10 +52,8 @@ pub struct PsInfo {
 #[derive(Clone, Debug, Default)]
 pub struct SigInfo {
     pub signo: i32,
-    pub errno: i32,
     pub code: i32,
     pub addr: u64,
-    pub pid: i32,
 }
 
 pub struct Core {
@@ -109,7 +103,6 @@ pub mod reg {
     pub const RSP: usize = 19;
     pub const SS: usize = 20;
     pub const FS_BASE: usize = 21;
-    pub const GS_BASE: usize = 22;
     pub const DS: usize = 23;
     pub const ES: usize = 24;
     pub const FS: usize = 25;
@@ -138,7 +131,14 @@ impl Core {
             bail!("{path}: too small to be an ELF core");
         }
         let map = unsafe {
-            libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_PRIVATE, f.as_raw_fd(), 0)
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ,
+                libc::MAP_PRIVATE,
+                f.as_raw_fd(),
+                0,
+            )
         };
         if map == libc::MAP_FAILED {
             bail!("mmap {path}: {}", std::io::Error::last_os_error());
@@ -194,7 +194,13 @@ impl Core {
             match ptype {
                 1 => {
                     let avail = (self.len as u64).saturating_sub(offset);
-                    segs.push(Segment { vaddr, memsz, filesz: filesz.min(avail), offset, flags })
+                    segs.push(Segment {
+                        vaddr,
+                        memsz,
+                        filesz: filesz.min(avail),
+                        offset,
+                        flags,
+                    })
                 }
                 4 => notes.push((offset as usize, filesz as usize)),
                 _ => {}
@@ -229,9 +235,6 @@ impl Core {
             match (name.as_str(), ntype) {
                 ("CORE", NT_PRSTATUS) if descsz >= 328 => {
                     let mut t = Thread {
-                        signo: u32_at(desc, 0) as i32,
-                        cursig: u16_at(desc, 12) as i16,
-                        sigpend: u64_at(desc, 16),
                         sighold: u64_at(desc, 24),
                         tid: u32_at(desc, 32) as i32,
                         ..Default::default()
@@ -256,7 +259,6 @@ impl Core {
                         uid: u32_at(desc, 16),
                         gid: u32_at(desc, 20),
                         pid: u32_at(desc, 24) as i32,
-                        ppid: u32_at(desc, 28) as i32,
                         fname: cstr(&desc[40..56]),
                         psargs: cstr(&desc[56..136]),
                     });
@@ -264,10 +266,8 @@ impl Core {
                 ("CORE", NT_SIGINFO) if descsz >= 24 => {
                     self.siginfo = Some(SigInfo {
                         signo: u32_at(desc, 0) as i32,
-                        errno: u32_at(desc, 4) as i32,
                         code: u32_at(desc, 8) as i32,
                         addr: u64_at(desc, 16),
-                        pid: u32_at(desc, 16) as i32,
                     });
                 }
                 ("CORE", NT_AUXV) => {
@@ -292,7 +292,11 @@ impl Core {
                         if e + 24 > desc.len() || names > desc.len() {
                             break;
                         }
-                        let nend = desc[names..].iter().position(|&c| c == 0).map(|x| names + x).unwrap_or(desc.len());
+                        let nend = desc[names..]
+                            .iter()
+                            .position(|&c| c == 0)
+                            .map(|x| names + x)
+                            .unwrap_or(desc.len());
                         self.files.push(FileMap {
                             start: u64_at(desc, e),
                             end: u64_at(desc, e + 8),
@@ -313,7 +317,10 @@ impl Core {
     }
 
     pub fn pid(&self) -> i32 {
-        self.psinfo.as_ref().map(|p| p.pid).unwrap_or(self.threads[0].tid)
+        self.psinfo
+            .as_ref()
+            .map(|p| p.pid)
+            .unwrap_or(self.threads[0].tid)
     }
 
     pub fn seg_data(&self, s: &Segment) -> &[u8] {
@@ -334,7 +341,8 @@ impl Core {
     }
 
     pub fn read_u64(&self, addr: u64) -> Option<u64> {
-        self.read(addr, 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+        self.read(addr, 8)
+            .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
     }
 
     pub fn file_at(&self, addr: u64) -> Option<&FileMap> {

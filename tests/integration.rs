@@ -24,7 +24,10 @@ fn server_bin() -> PathBuf {
         assert!(st.success());
         unsafe {
             libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);
-            let lim = libc::rlimit { rlim_cur: libc::RLIM_INFINITY, rlim_max: libc::RLIM_INFINITY };
+            let lim = libc::rlimit {
+                rlim_cur: libc::RLIM_INFINITY,
+                rlim_max: libc::RLIM_INFINITY,
+            };
             libc::setrlimit(libc::RLIMIT_CORE, &lim);
         }
     });
@@ -64,7 +67,10 @@ fn wait_port(port: u16, up: bool) {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    panic!("port {port} did not become {}", if up { "open" } else { "closed" });
+    panic!(
+        "port {port} did not become {}",
+        if up { "open" } else { "closed" }
+    );
 }
 
 fn talk(port: u16, lines: &[&str]) -> Vec<String> {
@@ -97,8 +103,16 @@ fn start(dir: &Path, port: u16, extra: &[&str]) -> Child {
 }
 
 fn lazarus(args: &[&str], dir: &Path) -> String {
-    let out = Command::new(LAZARUS).args(args).current_dir(dir).output().unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let out = Command::new(LAZARUS)
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(out.status.success(), "lazarus {args:?} failed:\n{text}");
     text
 }
@@ -137,7 +151,11 @@ fn find_core(dir: &Path, pid: i32) -> PathBuf {
             }
         }
         if t.elapsed() > Duration::from_secs(10) {
-            panic!("no core file in {} (core_pattern is {:?})", dir.display(), std::fs::read_to_string("/proc/sys/kernel/core_pattern"));
+            panic!(
+                "no core file in {} (core_pattern is {:?})",
+                dir.display(),
+                std::fs::read_to_string("/proc/sys/kernel/core_pattern")
+            );
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -148,11 +166,19 @@ fn pid_on(port: u16) -> i32 {
 }
 
 fn have(tool: &str) -> bool {
-    Command::new("sh").arg("-c").arg(format!("command -v {tool}")).stdout(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+    Command::new("sh")
+        .arg("-c")
+        .arg(format!("command -v {tool}"))
+        .stdout(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 fn threads_of(pid: i32) -> usize {
-    std::fs::read_dir(format!("/proc/{pid}/task")).map(|d| d.count()).unwrap_or(0)
+    std::fs::read_dir(format!("/proc/{pid}/task"))
+        .map(|d| d.count())
+        .unwrap_or(0)
 }
 
 fn cleanup(pid: i32) {
@@ -170,21 +196,43 @@ fn gcore_roundtrip_same_pid() {
     let port = 22401;
     let mut srv = start(&dir, port, &["--threads", "2"]);
     let pid = srv.id() as i32;
-    assert_eq!(talk(port, &["SET name lazarus", "INCR", "INCR", "FILL 20000"]), vec!["OK", "1", "2", "OK 20001"]);
+    assert_eq!(
+        talk(port, &["SET name lazarus", "INCR", "INCR", "FILL 20000"]),
+        vec!["OK", "1", "2", "OK 20001"]
+    );
     let before = talk(port, &["DIGEST"])[0].clone();
     let core = dir.join("gcore");
-    let st = Command::new("gcore").arg("-o").arg(&core).arg(pid.to_string()).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap();
+    let st = Command::new("gcore")
+        .arg("-o")
+        .arg(&core)
+        .arg(pid.to_string())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
     assert!(st.success());
     srv.kill().unwrap();
     srv.wait().unwrap();
     wait_port(port, false);
     let core = format!("{}.{pid}", core.display());
-    let out = lazarus(&[&core, "--fd", &format!("3=listen:127.0.0.1:{port}"), "--fd", "4=epoll:3"], &dir);
+    let out = lazarus(
+        &[
+            &core,
+            "--fd",
+            &format!("3=listen:127.0.0.1:{port}"),
+            "--fd",
+            "4=epoll:3",
+        ],
+        &dir,
+    );
     assert!(out.contains("with its original pid"), "{out}");
     wait_port(port, true);
     let r = talk(port, &["GET name", "INCR", "PID"]);
     assert_eq!(r, vec!["lazarus".to_string(), "3".into(), pid.to_string()]);
-    assert_eq!(talk(port, &["DIGEST"])[0].replace("counter=3", "counter=2"), before);
+    assert_eq!(
+        talk(port, &["DIGEST"])[0].replace("counter=3", "counter=2"),
+        before
+    );
     assert_eq!(threads_of(pid), 3);
     let t1: i64 = talk(port, &["TICKS"])[0].parse().unwrap();
     std::thread::sleep(Duration::from_millis(300));
@@ -200,7 +248,15 @@ fn kernel_core_from_kill_segv() {
     let srv = start(&dir, port, &["--threads", "1"]);
     let pid = srv.id() as i32;
     talk(port, &["SET k v1", "INCR"]);
-    lazarus(&["capture", &pid.to_string(), "-o", &format!("lazarus-{pid}.json")], &dir);
+    lazarus(
+        &[
+            "capture",
+            &pid.to_string(),
+            "-o",
+            &format!("lazarus-{pid}.json"),
+        ],
+        &dir,
+    );
     kill(pid, libc::SIGSEGV);
     let core = find_core(&dir, pid);
     wait_gone(pid);
@@ -222,7 +278,15 @@ fn null_dereference_is_unwound_to_event_loop() {
     talk(port, &["SET k survived", "INCR", "INCR"]);
     let idle = TcpStream::connect(("127.0.0.1", port)).unwrap();
     std::thread::sleep(Duration::from_millis(100));
-    lazarus(&["capture", &pid.to_string(), "-o", &format!("lazarus-{pid}.json")], &dir);
+    lazarus(
+        &[
+            "capture",
+            &pid.to_string(),
+            "-o",
+            &format!("lazarus-{pid}.json"),
+        ],
+        &dir,
+    );
     let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
     c.write_all(b"CRASH\n").unwrap();
     let core = find_core(&dir, pid);
@@ -235,7 +299,9 @@ fn null_dereference_is_unwound_to_event_loop() {
     wait_port(port, true);
     assert_eq!(talk(port, &["GET k", "INCR"]), vec!["survived", "3"]);
     drop(idle);
-    let fds = std::fs::read_dir(format!("/proc/{pid}/fd")).unwrap().count();
+    let fds = std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .count();
     assert!(fds <= 6, "dead client fds were not cleaned up: {fds}");
     cleanup(pid);
 }
@@ -251,12 +317,24 @@ fn assertion_failure_is_unwound() {
     c.write_all(b"ABORT\n").unwrap();
     let core = find_core(&dir, pid);
     wait_gone(pid);
-    let out = lazarus(&[core.to_str().unwrap(), "--fd", &format!("3=listen:127.0.0.1:{port}"), "--fd", "4=epoll:3"], &dir);
+    let out = lazarus(
+        &[
+            core.to_str().unwrap(),
+            "--fd",
+            &format!("3=listen:127.0.0.1:{port}"),
+            "--fd",
+            "4=epoll:3",
+        ],
+        &dir,
+    );
     assert!(out.contains("signal 6"), "{out}");
     wait_port(port, true);
     assert_eq!(talk(port, &["GET k"]), vec!["kept"]);
     let blk = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
-    assert!(blk.contains("SigBlk:\t0000000000000000"), "abort() left signals blocked:\n{blk}");
+    assert!(
+        blk.contains("SigBlk:\t0000000000000000"),
+        "abort() left signals blocked:\n{blk}"
+    );
     cleanup(pid);
 }
 
@@ -265,18 +343,33 @@ fn dump_restores_files_epoll_and_dead_clients() {
     let dir = tempdir("dump");
     let port = 22405;
     let log = dir.join("server.log");
-    let srv = start(&dir, port, &["--log", log.to_str().unwrap(), "--threads", "1"]);
+    let srv = start(
+        &dir,
+        port,
+        &["--log", log.to_str().unwrap(), "--threads", "1"],
+    );
     let pid = srv.id() as i32;
     talk(port, &["SET a 1", "LOG before"]);
     let mut idle = TcpStream::connect(("127.0.0.1", port)).unwrap();
     std::thread::sleep(Duration::from_millis(100));
-    let out = lazarus(&["dump", &pid.to_string(), "-o", "core.dump", "--kill"], &dir);
+    let out = lazarus(
+        &["dump", &pid.to_string(), "-o", "core.dump", "--kill"],
+        &dir,
+    );
     assert!(out.contains("process killed"), "{out}");
     wait_gone(pid);
     let core = dir.join("core.dump");
     if have("gdb") {
-        let bt = Command::new("gdb").args(["-batch", "-ex", "bt"]).arg(server_bin()).arg(&core).output().unwrap();
-        assert!(String::from_utf8_lossy(&bt.stdout).contains("event_loop"), "gdb cannot read the dump");
+        let bt = Command::new("gdb")
+            .args(["-batch", "-ex", "bt"])
+            .arg(server_bin())
+            .arg(&core)
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&bt.stdout).contains("event_loop"),
+            "gdb cannot read the dump"
+        );
     }
     let out = lazarus(&[core.to_str().unwrap()], &dir);
     assert!(out.contains("peer gone"), "{out}");
@@ -305,7 +398,10 @@ fn lazy_restore_matches_eager() {
     let pid = srv.id() as i32;
     talk(port, &["FILL 200000"]);
     let before = talk(port, &["DIGEST"])[0].clone();
-    lazarus(&["dump", &pid.to_string(), "-o", "core.big", "--kill"], &dir);
+    lazarus(
+        &["dump", &pid.to_string(), "-o", "core.big", "--kill"],
+        &dir,
+    );
     wait_gone(pid);
     for mode in [vec!["--lazy"], vec![]] {
         let mut args = vec!["core.big", "--new-pid", "-q"];
@@ -332,7 +428,10 @@ fn new_pid_with_threads() {
     let newpid: i32 = out.trim().lines().last().unwrap().parse().unwrap();
     assert_ne!(newpid, pid);
     wait_port(port, true);
-    assert_eq!(talk(port, &["GET k", "PID"]), vec!["v".to_string(), newpid.to_string()]);
+    assert_eq!(
+        talk(port, &["GET k", "PID"]),
+        vec!["v".to_string(), newpid.to_string()]
+    );
     assert_eq!(threads_of(newpid), 3);
     let t1: i64 = talk(port, &["TICKS"])[0].parse().unwrap();
     std::thread::sleep(Duration::from_millis(300));
@@ -371,11 +470,21 @@ fn python_http_server() {
     kill(pid, libc::SIGSEGV);
     let core = find_core(&dir, pid);
     wait_gone(pid);
-    lazarus(&[core.to_str().unwrap(), "--fd", &format!("3=listen:127.0.0.1:{port},block")], &dir);
+    lazarus(
+        &[
+            core.to_str().unwrap(),
+            "--fd",
+            &format!("3=listen:127.0.0.1:{port},block"),
+        ],
+        &dir,
+    );
     wait_port(port, true);
     assert!(http_get(port, "/get?k=name").contains("lazarus"));
     let stats = http_get(port, "/stats");
-    assert!(stats.contains(&format!("\"pid\": {pid}")) && stats.contains("\"big\": 20000"), "{stats}");
+    assert!(
+        stats.contains(&format!("\"pid\": {pid}")) && stats.contains("\"big\": 20000"),
+        "{stats}"
+    );
     cleanup(pid);
 }
 
@@ -388,7 +497,16 @@ fn redis_kill_segv() {
     let dir = tempdir("redis");
     let port = 22409;
     let srv = Command::new("redis-server")
-        .args(["--port", &port.to_string(), "--save", "", "--appendonly", "no", "--logfile", "redis.log"])
+        .args([
+            "--port",
+            &port.to_string(),
+            "--save",
+            "",
+            "--appendonly",
+            "no",
+            "--logfile",
+            "redis.log",
+        ])
         .arg("--dir")
         .arg(&*dir)
         .current_dir(&*dir)
@@ -398,12 +516,26 @@ fn redis_kill_segv() {
     let pid = srv.id() as i32;
     wait_port(port, true);
     let cli = |args: &[&str]| {
-        let o = Command::new("timeout").arg("10").arg("redis-cli").arg("-p").arg(port.to_string()).args(args).output().unwrap();
+        let o = Command::new("timeout")
+            .arg("10")
+            .arg("redis-cli")
+            .arg("-p")
+            .arg(port.to_string())
+            .args(args)
+            .output()
+            .unwrap();
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     };
     cli(&["SET", "greeting", "hello from the dead"]);
     cli(&["INCRBY", "counter", "41"]);
-    let mut pipe = Command::new("redis-cli").arg("-p").arg(port.to_string()).arg("--pipe").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    let mut pipe = Command::new("redis-cli")
+        .arg("-p")
+        .arg(port.to_string())
+        .arg("--pipe")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
     {
         let mut si = pipe.stdin.take().unwrap();
         for i in 0..5000 {
@@ -411,7 +543,15 @@ fn redis_kill_segv() {
         }
     }
     pipe.wait().unwrap();
-    lazarus(&["capture", &pid.to_string(), "-o", &format!("lazarus-{pid}.json")], &dir);
+    lazarus(
+        &[
+            "capture",
+            &pid.to_string(),
+            "-o",
+            &format!("lazarus-{pid}.json"),
+        ],
+        &dir,
+    );
     unsafe {
         libc::syscall(libc::SYS_tgkill, pid, pid, libc::SIGSEGV);
     }
@@ -434,18 +574,41 @@ fn systemd_coredump_fd_list() {
     let pid = srv.id() as i32;
     talk(port, &["SET k from-journal"]);
     let mut text = String::new();
-    let mut fds: Vec<i32> = std::fs::read_dir(format!("/proc/{pid}/fd")).unwrap().flatten().filter_map(|e| e.file_name().to_string_lossy().parse().ok()).collect();
+    let mut fds: Vec<i32> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_string_lossy().parse().ok())
+        .collect();
     fds.sort();
     for (i, fd) in fds.iter().enumerate() {
         let link = std::fs::read_link(format!("/proc/{pid}/fd/{fd}")).unwrap();
         let info = std::fs::read_to_string(format!("/proc/{pid}/fdinfo/{fd}")).unwrap();
-        text.push_str(&format!("{}{}:{}\n{}", if i == 0 { "" } else { "\n" }, fd, link.display(), info));
+        text.push_str(&format!(
+            "{}{}:{}\n{}",
+            if i == 0 { "" } else { "\n" },
+            fd,
+            link.display(),
+            info
+        ));
     }
-    std::fs::write(dir.join("open_fds.txt"), format!("COREDUMP_OPEN_FDS={text}")).unwrap();
+    std::fs::write(
+        dir.join("open_fds.txt"),
+        format!("COREDUMP_OPEN_FDS={text}"),
+    )
+    .unwrap();
     kill(pid, libc::SIGSEGV);
     let core = find_core(&dir, pid);
     wait_gone(pid);
-    let out = lazarus(&[core.to_str().unwrap(), "--systemd-fds", "open_fds.txt", "--fd", &format!("3=listen:127.0.0.1:{port}")], &dir);
+    let out = lazarus(
+        &[
+            core.to_str().unwrap(),
+            "--systemd-fds",
+            "open_fds.txt",
+            "--fd",
+            &format!("3=listen:127.0.0.1:{port}"),
+        ],
+        &dir,
+    );
     assert!(out.contains("epoll watching 1 fds"), "{out}");
     wait_port(port, true);
     assert_eq!(talk(port, &["GET k"]), vec!["from-journal"]);
@@ -455,13 +618,26 @@ fn systemd_coredump_fd_list() {
 #[test]
 fn core_pattern_handler_revives_without_dropping_connections() {
     if std::env::var("LAZARUS_TEST_CORE_PATTERN").is_err() {
-        eprintln!("skipping: set LAZARUS_TEST_CORE_PATTERN=1 to let this test change kernel.core_pattern");
+        eprintln!(
+            "skipping: set LAZARUS_TEST_CORE_PATTERN=1 to let this test change kernel.core_pattern"
+        );
         return;
     }
     let dir = tempdir("handler");
     let hdir = dir.join("h");
     let port = 22411;
-    lazarus(&["install", "-d", hdir.to_str().unwrap(), "-m", "lzkvd", "-r", "-k"], &dir);
+    lazarus(
+        &[
+            "install",
+            "-d",
+            hdir.to_str().unwrap(),
+            "-m",
+            "lzkvd",
+            "-r",
+            "-k",
+        ],
+        &dir,
+    );
     let mut srv = start(&dir, port, &[]);
     let pid = srv.id() as i32;
     talk(port, &["SET k alive"]);
@@ -503,8 +679,14 @@ fn core_pattern_handler_revives_without_dropping_connections() {
     lazarus(&["uninstall", "-d", hdir.to_str().unwrap()], &dir);
     let log = std::fs::read_to_string(hdir.join("lazarus.log")).unwrap_or_default();
     eprintln!("{log}requests: {ok} ok, {refused} refused, {other} reset in flight");
-    assert!(log.contains(&format!("pid {pid} revived as {pid}")), "{log}");
-    assert_eq!(refused, 0, "connections were refused during the crash\n{log}");
+    assert!(
+        log.contains(&format!("pid {pid} revived as {pid}")),
+        "{log}"
+    );
+    assert_eq!(
+        refused, 0,
+        "connections were refused during the crash\n{log}"
+    );
     assert!(other <= 1, "{other} requests failed\n{log}");
     assert!(ok > 100);
     assert_eq!(pid_on(port), pid);

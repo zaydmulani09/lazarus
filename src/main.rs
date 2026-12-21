@@ -47,7 +47,9 @@ restore options:
 
 fn take(args: &[String], i: &mut usize, flag: &str) -> Result<String> {
     *i += 1;
-    args.get(*i).cloned().ok_or_else(|| anyhow!("{flag} needs a value"))
+    args.get(*i)
+        .cloned()
+        .ok_or_else(|| anyhow!("{flag} needs a value"))
 }
 
 fn pid_arg(s: &str) -> Result<i32> {
@@ -76,7 +78,10 @@ fn run() -> Result<()> {
                 }
                 i += 1;
             }
-            inspect::inspect(&core.ok_or_else(|| anyhow!("inspect needs a core file"))?, mode)
+            inspect::inspect(
+                &core.ok_or_else(|| anyhow!("inspect needs a core file"))?,
+                mode,
+            )
         }
         "capture" => {
             let mut pid = None;
@@ -142,7 +147,13 @@ fn run() -> Result<()> {
             Ok(())
         }
         "handler" | "install" => {
-            let mut o = handler::HandlerOpts { dir: "/var/lib/lazarus".into(), matches: vec![], revive: false, keep_listeners: false, pid: 0 };
+            let mut o = handler::HandlerOpts {
+                dir: "/var/lib/lazarus".into(),
+                matches: vec![],
+                revive: false,
+                keep_listeners: false,
+                pid: 0,
+            };
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
@@ -165,7 +176,11 @@ fn run() -> Result<()> {
             handler::run(&o)
         }
         "uninstall" => {
-            let dir = if args.len() > 2 && (args[1] == "-d" || args[1] == "--dir") { args[2].clone() } else { "/var/lib/lazarus".into() };
+            let dir = if args.len() > 2 && (args[1] == "-d" || args[1] == "--dir") {
+                args[2].clone()
+            } else {
+                "/var/lib/lazarus".into()
+            };
             let prev = handler::uninstall(&dir)?;
             println!("lazarus: core_pattern restored to {prev}");
             Ok(())

@@ -151,10 +151,6 @@ impl Manifest {
         std::fs::write(path, s).with_context(|| format!("write {path}"))
     }
 
-    pub fn fd(&self, n: i32) -> Option<&Fd> {
-        self.fds.iter().find(|f| f.fd == n)
-    }
-
     pub fn mapping_at(&self, addr: u64) -> Option<&Mapping> {
         self.maps.iter().find(|m| addr >= m.start && addr < m.end)
     }

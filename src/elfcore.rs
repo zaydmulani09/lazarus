@@ -13,11 +13,11 @@ fn note(out: &mut Vec<u8>, name: &str, ty: u32, desc: &[u8]) {
     out.extend_from_slice(&(desc.len() as u32).to_le_bytes());
     out.extend_from_slice(&ty.to_le_bytes());
     out.extend_from_slice(&n);
-    while out.len() % 4 != 0 {
+    while !out.len().is_multiple_of(4) {
         out.push(0);
     }
     out.extend_from_slice(desc);
-    while out.len() % 4 != 0 {
+    while !out.len().is_multiple_of(4) {
         out.push(0);
     }
 }
@@ -25,7 +25,10 @@ fn note(out: &mut Vec<u8>, name: &str, ty: u32, desc: &[u8]) {
 fn stat_fields(pid: i32, tid: i32) -> Vec<String> {
     let s = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/stat")).unwrap_or_default();
     match s.rfind(')') {
-        Some(p) => s[p + 2..].split_whitespace().map(|x| x.to_string()).collect(),
+        Some(p) => s[p + 2..]
+            .split_whitespace()
+            .map(|x| x.to_string())
+            .collect(),
         None => vec![],
     }
 }
@@ -101,13 +104,14 @@ fn has_anon(pid: i32) -> Vec<(u64, bool)> {
     let mut out = vec![];
     let mut cur = None;
     for l in s.lines() {
-        if let Some(first) = l.split_whitespace().next() {
-            if first.contains('-') && first.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-                if let Some(st) = first.split('-').next() {
-                    cur = u64::from_str_radix(st, 16).ok();
-                }
-                continue;
+        if let Some(first) = l.split_whitespace().next()
+            && first.contains('-')
+            && first.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+        {
+            if let Some(st) = first.split('-').next() {
+                cur = u64::from_str_radix(st, 16).ok();
             }
+            continue;
         }
         if let Some(v) = l.strip_prefix("Anonymous:") {
             let kb: u64 = v.trim().trim_end_matches("kB").trim().parse().unwrap_or(0);
@@ -132,7 +136,12 @@ pub fn write_core(fz: &Frozen, m: &Manifest, path: &str) -> Result<DumpStats> {
     let auxv = std::fs::read(format!("/proc/{pid}/auxv")).unwrap_or_default();
     for (i, t) in fz.tids.iter().enumerate() {
         let regs = ptrace::getregs(*t)?;
-        let blk = m.threads.iter().find(|x| x.tid == *t).map(|x| x.sigblk).unwrap_or(0);
+        let blk = m
+            .threads
+            .iter()
+            .find(|x| x.tid == *t)
+            .map(|x| x.sigblk)
+            .unwrap_or(0);
         note(&mut notes, "CORE", 1, &prstatus(pid, *t, &regs, blk));
         if i == 0 {
             note(&mut notes, "CORE", 3, &prpsinfo(pid, m));
@@ -171,8 +180,15 @@ pub fn write_core(fz: &Frozen, m: &Manifest, path: &str) -> Result<DumpStats> {
         }
         let shared = b[3] == b's';
         let len = mp.end - mp.start;
-        let file = mp.path.starts_with('/') && !mp.path.ends_with(" (deleted)") && !mp.path.starts_with("/dev/zero") && !mp.path.starts_with("/SYSV");
-        let dirty = anon.iter().find(|a| a.0 == mp.start).map(|a| a.1).unwrap_or(false);
+        let file = mp.path.starts_with('/')
+            && !mp.path.ends_with(" (deleted)")
+            && !mp.path.starts_with("/dev/zero")
+            && !mp.path.starts_with("/SYSV");
+        let dirty = anon
+            .iter()
+            .find(|a| a.0 == mp.start)
+            .map(|a| a.1)
+            .unwrap_or(false);
         let dump = if flags & 4 == 0 || mp.path.starts_with("[vvar") {
             0
         } else if !file {
@@ -181,12 +197,21 @@ pub fn write_core(fz: &Frozen, m: &Manifest, path: &str) -> Result<DumpStats> {
             0
         } else if dirty {
             len
-        } else if mp.offset == 0 && ptrace::mem_read(pid, mp.start, 4).map(|h| h == b"\x7fELF").unwrap_or(false) {
+        } else if mp.offset == 0
+            && ptrace::mem_read(pid, mp.start, 4)
+                .map(|h| h == b"\x7fELF")
+                .unwrap_or(false)
+        {
             4096
         } else {
             0
         };
-        segs.push(Seg { start: mp.start, end: mp.end, flags, dump });
+        segs.push(Seg {
+            start: mp.start,
+            end: mp.end,
+            flags,
+            dump,
+        });
     }
     let phnum = segs.len() + 1;
     let hdr_end = 64 + phnum * 56;
@@ -254,5 +279,9 @@ pub fn write_core(fz: &Frozen, m: &Manifest, path: &str) -> Result<DumpStats> {
     }
     f.seek(SeekFrom::Start(off))?;
     f.set_len(off)?;
-    Ok(DumpStats { bytes: written, segments: segs.len(), threads: fz.tids.len() })
+    Ok(DumpStats {
+        bytes: written,
+        segments: segs.len(),
+        threads: fz.tids.len(),
+    })
 }

@@ -5,12 +5,19 @@ use anyhow::{Result, bail};
 
 pub const AT_SYSINFO_EHDR: u64 = 33;
 pub const AT_ENTRY: u64 = 9;
-pub const AT_EXECFN: u64 = 31;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
-    File { path: String, offset: u64, shared: bool, writable: bool },
-    Anon { shared: bool, stack: bool },
+    File {
+        path: String,
+        offset: u64,
+        shared: bool,
+        writable: bool,
+    },
+    Anon {
+        shared: bool,
+        stack: bool,
+    },
     Vdso,
     Vvar,
     Reserve,
@@ -23,7 +30,6 @@ pub struct Vma {
     pub prot: i32,
     pub kind: Kind,
     pub seg: Option<usize>,
-    pub label: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,14 +97,22 @@ pub fn vvar_size() -> u64 {
     let mut vvar = u64::MAX;
     for l in s.lines() {
         let range = l.split_whitespace().next().unwrap_or("");
-        let start = range.split('-').next().and_then(|a| u64::from_str_radix(a, 16).ok()).unwrap_or(0);
+        let start = range
+            .split('-')
+            .next()
+            .and_then(|a| u64::from_str_radix(a, 16).ok())
+            .unwrap_or(0);
         if l.ends_with("[vdso]") {
             vdso = start;
         } else if l.contains("[vvar") {
             vvar = vvar.min(start);
         }
     }
-    if vdso != 0 && vvar < vdso { vdso - vvar } else { 0x4000 }
+    if vdso != 0 && vvar < vdso {
+        vdso - vvar
+    } else {
+        0x4000
+    }
 }
 
 pub fn vmas(core: &Core, space: &Space, man: Option<&Manifest>) -> Vec<Vma> {
@@ -115,7 +129,9 @@ pub fn vmas(core: &Core, space: &Space, man: Option<&Manifest>) -> Vec<Vma> {
         let end = s.vaddr + s.memsz;
         let mapping = man.and_then(|m| m.mapping_at(start));
         let label = mapping.map(|m| m.path.clone()).unwrap_or_default();
-        let shared = mapping.map(|m| m.perms.as_bytes().get(3) == Some(&b's')).unwrap_or(false);
+        let shared = mapping
+            .map(|m| m.perms.as_bytes().get(3) == Some(&b's'))
+            .unwrap_or(false);
         let mut prot = prot_of(s.flags);
         if let Some(m) = mapping {
             prot = perms_prot(&m.perms);
@@ -125,18 +141,44 @@ pub fn vmas(core: &Core, space: &Space, man: Option<&Manifest>) -> Vec<Vma> {
         } else if label.starts_with("[vvar") {
             Kind::Vvar
         } else if let Some(f) = core.files.iter().find(|f| f.start == start) {
-            let gone = f.path.ends_with(" (deleted)") || f.path.starts_with("/dev/zero") || f.path.starts_with("/SYSV");
+            let gone = f.path.ends_with(" (deleted)")
+                || f.path.starts_with("/dev/zero")
+                || f.path.starts_with("/SYSV");
             if gone || std::fs::metadata(&f.path).is_err() {
-                Kind::Anon { shared: shared || f.path.starts_with("/dev/zero") || f.path.starts_with("/SYSV"), stack: false }
+                Kind::Anon {
+                    shared: shared
+                        || f.path.starts_with("/dev/zero")
+                        || f.path.starts_with("/SYSV"),
+                    stack: false,
+                }
             } else {
-                Kind::File { path: f.path.clone(), offset: f.offset, shared, writable: prot & libc::PROT_WRITE != 0 }
+                Kind::File {
+                    path: f.path.clone(),
+                    offset: f.offset,
+                    shared,
+                    writable: prot & libc::PROT_WRITE != 0,
+                }
             }
-        } else if vdso != 0 && start >= vvar_start && end <= vdso && label.is_empty() && prot & libc::PROT_WRITE == 0 {
+        } else if vdso != 0
+            && start >= vvar_start
+            && end <= vdso
+            && label.is_empty()
+            && prot & libc::PROT_WRITE == 0
+        {
             Kind::Vvar
         } else {
-            Kind::Anon { shared, stack: rsp >= start && rsp < end || label == "[stack]" }
+            Kind::Anon {
+                shared,
+                stack: rsp >= start && rsp < end || label == "[stack]",
+            }
         };
-        out.push(Vma { start, end, prot, kind, seg: Some(i), label });
+        out.push(Vma {
+            start,
+            end,
+            prot,
+            kind,
+            seg: Some(i),
+        });
     }
     for f in &core.files {
         if !out.iter().any(|v| v.start < f.end && f.start < v.end) && f.start < 0x8000_0000_0000 {
@@ -148,24 +190,45 @@ pub fn vmas(core: &Core, space: &Space, man: Option<&Manifest>) -> Vec<Vma> {
                     None => libc::PROT_READ,
                 },
             };
-            let shared = mapping.map(|m| m.perms.as_bytes().get(3) == Some(&b's')).unwrap_or(false);
+            let shared = mapping
+                .map(|m| m.perms.as_bytes().get(3) == Some(&b's'))
+                .unwrap_or(false);
             let kind = if std::fs::metadata(&f.path).is_ok() && !f.path.ends_with(" (deleted)") {
-                Kind::File { path: f.path.clone(), offset: f.offset, shared, writable: prot & libc::PROT_WRITE != 0 }
+                Kind::File {
+                    path: f.path.clone(),
+                    offset: f.offset,
+                    shared,
+                    writable: prot & libc::PROT_WRITE != 0,
+                }
             } else {
                 Kind::Reserve
             };
-            out.push(Vma { start: f.start, end: f.end, prot, kind, seg: None, label: f.path.clone() });
+            out.push(Vma {
+                start: f.start,
+                end: f.end,
+                prot,
+                kind,
+                seg: None,
+            });
         }
     }
     if let Some(m) = man {
         for mp in &m.maps {
-            if mp.start >= 0x8000_0000_0000 || out.iter().any(|v| v.start < mp.end && mp.start < v.end) {
+            if mp.start >= 0x8000_0000_0000
+                || out.iter().any(|v| v.start < mp.end && mp.start < v.end)
+            {
                 continue;
             }
             if mp.path.starts_with("[vvar") || mp.path == "[vdso]" || mp.path == "[vsyscall]" {
                 continue;
             }
-            out.push(Vma { start: mp.start, end: mp.end, prot: 0, kind: Kind::Reserve, seg: None, label: mp.path.clone() });
+            out.push(Vma {
+                start: mp.start,
+                end: mp.end,
+                prot: 0,
+                kind: Kind::Reserve,
+                seg: None,
+            });
         }
     }
     out.sort_by_key(|v| v.start);
@@ -175,9 +238,16 @@ pub fn vmas(core: &Core, space: &Space, man: Option<&Manifest>) -> Vec<Vma> {
 pub fn layout(core: &Core, space: &Space, man: Option<&Manifest>, vmas: &[Vma]) -> MmLayout {
     let mut l = MmLayout::default();
     let entry = core.auxv_get(AT_ENTRY).unwrap_or(0);
-    let exe = core.file_at(entry).map(|f| f.path.clone()).or_else(|| man.map(|m| m.exe.clone())).unwrap_or_default();
+    let exe = core
+        .file_at(entry)
+        .map(|f| f.path.clone())
+        .or_else(|| man.map(|m| m.exe.clone()))
+        .unwrap_or_default();
     l.exe = exe.clone();
-    let exe_vmas: Vec<&Vma> = vmas.iter().filter(|v| matches!(&v.kind, Kind::File { path, .. } if *path == exe)).collect();
+    let exe_vmas: Vec<&Vma> = vmas
+        .iter()
+        .filter(|v| matches!(&v.kind, Kind::File { path, .. } if *path == exe))
+        .collect();
     for v in &exe_vmas {
         if v.prot & libc::PROT_EXEC != 0 {
             if l.start_code == 0 || v.start < l.start_code {
@@ -200,12 +270,11 @@ pub fn layout(core: &Core, space: &Space, man: Option<&Manifest>, vmas: &[Vma]) 
     }
     let mut brk = man.map(|m| m.brk).unwrap_or(0);
     let mut start_brk = man.map(|m| m.start_brk).unwrap_or(0);
-    if brk == 0 {
-        if let Some(libc_mod) = space.module_by_name("libc.so") {
-            if let Some(sym) = libc_mod.find_symbol("__curbrk") {
-                brk = core.read_u64(sym).unwrap_or(0);
-            }
-        }
+    if brk == 0
+        && let Some(libc_mod) = space.module_by_name("libc.so")
+        && let Some(sym) = libc_mod.find_symbol("__curbrk")
+    {
+        brk = core.read_u64(sym).unwrap_or(0);
     }
     if start_brk == 0 && brk != 0 {
         let page = (brk + 0xfff) & !0xfff;
@@ -217,7 +286,12 @@ pub fn layout(core: &Core, space: &Space, man: Option<&Manifest>, vmas: &[Vma]) 
     }
     if brk == 0 || brk < l.end_data {
         let after = exe_vmas.iter().map(|v| v.end).max().unwrap_or(l.end_data);
-        let after = vmas.iter().filter(|v| v.start == after && matches!(v.kind, Kind::Anon { .. })).map(|v| v.end).next().unwrap_or(after);
+        let after = vmas
+            .iter()
+            .filter(|v| v.start == after && matches!(v.kind, Kind::Anon { .. }))
+            .map(|v| v.end)
+            .next()
+            .unwrap_or(after);
         brk = after;
         start_brk = after;
     }
@@ -225,52 +299,57 @@ pub fn layout(core: &Core, space: &Space, man: Option<&Manifest>, vmas: &[Vma]) 
     l.brk = brk;
     let leader = &core.threads[core.leader()];
     l.start_stack = leader.regs[reg::RSP];
-    if let Some(stack) = vmas.iter().find(|v| matches!(v.kind, Kind::Anon { stack: true, .. })) {
-        if !core.auxv_raw.is_empty() {
-            let needle = &core.auxv_raw[..core.auxv_raw.len().min(64)];
-            if let Some(seg) = stack.seg {
-                let data = core.seg_data(&core.segments[seg]);
-                if let Some(pos) = data.windows(needle.len()).rposition(|w| w == needle) {
-                    let auxv_addr = stack.start + pos as u64;
-                    let rd = |a: u64| core.read_u64(a).unwrap_or(0);
-                    let mut p = auxv_addr - 16;
-                    let mut envp = vec![];
-                    while p > stack.start && rd(p) != 0 {
-                        envp.push(rd(p));
-                        p -= 8;
-                    }
-                    envp.reverse();
+    if let Some(stack) = vmas
+        .iter()
+        .find(|v| matches!(v.kind, Kind::Anon { stack: true, .. }))
+        && !core.auxv_raw.is_empty()
+    {
+        let needle = &core.auxv_raw[..core.auxv_raw.len().min(64)];
+        if let Some(seg) = stack.seg {
+            let data = core.seg_data(&core.segments[seg]);
+            if let Some(pos) = data.windows(needle.len()).rposition(|w| w == needle) {
+                let auxv_addr = stack.start + pos as u64;
+                let rd = |a: u64| core.read_u64(a).unwrap_or(0);
+                let mut p = auxv_addr - 16;
+                let mut envp = vec![];
+                while p > stack.start && rd(p) != 0 {
+                    envp.push(rd(p));
                     p -= 8;
-                    let mut argv = vec![];
-                    while p > stack.start && rd(p) != 0 && rd(p) != argv.len() as u64 {
-                        argv.push(rd(p));
-                        p -= 8;
-                    }
-                    argv.reverse();
-                    if !argv.is_empty() && rd(p) == argv.len() as u64 {
-                        l.start_stack = p;
-                        let strend = |a: u64| {
-                            let mut e = a;
-                            while let Some(b) = core.read(e, 1) {
-                                if b[0] == 0 {
-                                    break;
-                                }
-                                e += 1;
+                }
+                envp.reverse();
+                p -= 8;
+                let mut argv = vec![];
+                while p > stack.start && rd(p) != 0 && rd(p) != argv.len() as u64 {
+                    argv.push(rd(p));
+                    p -= 8;
+                }
+                argv.reverse();
+                if !argv.is_empty() && rd(p) == argv.len() as u64 {
+                    l.start_stack = p;
+                    let strend = |a: u64| {
+                        let mut e = a;
+                        while let Some(b) = core.read(e, 1) {
+                            if b[0] == 0 {
+                                break;
                             }
-                            e + 1
-                        };
-                        l.arg_start = argv[0];
-                        l.arg_end = strend(*argv.last().unwrap());
-                        if !envp.is_empty() {
-                            l.env_start = envp[0];
-                            l.env_end = strend(*envp.last().unwrap());
+                            e += 1;
                         }
+                        e + 1
+                    };
+                    l.arg_start = argv[0];
+                    l.arg_end = strend(*argv.last().unwrap());
+                    if !envp.is_empty() {
+                        l.env_start = envp[0];
+                        l.env_end = strend(*envp.last().unwrap());
                     }
                 }
             }
         }
     }
-    if let Some(stack) = vmas.iter().find(|v| matches!(v.kind, Kind::Anon { stack: true, .. })) {
+    if let Some(stack) = vmas
+        .iter()
+        .find(|v| matches!(v.kind, Kind::Anon { stack: true, .. }))
+    {
         let inside = |a: u64| a >= stack.start && a <= stack.end;
         if !inside(l.env_start) || !inside(l.env_end) || l.env_end < l.env_start {
             l.env_start = 0;
@@ -279,8 +358,15 @@ pub fn layout(core: &Core, space: &Space, man: Option<&Manifest>, vmas: &[Vma]) 
         if !inside(l.arg_start) {
             l.arg_start = 0;
             l.arg_end = 0;
-        } else if !inside(l.arg_end) || l.arg_end < l.arg_start || (l.env_start != 0 && l.arg_end > l.env_start) {
-            l.arg_end = if l.env_start > l.arg_start { l.env_start } else { l.arg_start };
+        } else if !inside(l.arg_end)
+            || l.arg_end < l.arg_start
+            || (l.env_start != 0 && l.arg_end > l.env_start)
+        {
+            l.arg_end = if l.env_start > l.arg_start {
+                l.env_start
+            } else {
+                l.arg_start
+            };
         }
     }
     if l.arg_start == 0 {
@@ -297,7 +383,11 @@ pub fn layout(core: &Core, space: &Space, man: Option<&Manifest>, vmas: &[Vma]) 
 const RESTART: [i64; 4] = [-512, -513, -514, -516];
 
 pub fn is_fault(signo: i32, code: i32) -> bool {
-    matches!(signo, libc::SIGSEGV | libc::SIGBUS | libc::SIGILL | libc::SIGFPE) && code > 0 || signo == libc::SIGABRT
+    matches!(
+        signo,
+        libc::SIGSEGV | libc::SIGBUS | libc::SIGILL | libc::SIGFPE
+    ) && code > 0
+        || signo == libc::SIGABRT
 }
 
 fn restart_syscall(regs: &mut [u64; 27]) -> String {
@@ -316,7 +406,12 @@ fn restart_syscall(regs: &mut [u64; 27]) -> String {
     }
     regs[reg::ORIG_RAX] = u64::MAX;
     if orig >= 0 {
-        format!("returning from syscall {} ({}) with {}", orig, syscall_name(orig), rax)
+        format!(
+            "returning from syscall {} ({}) with {}",
+            orig,
+            syscall_name(orig),
+            rax
+        )
     } else {
         "continuing at the interrupted instruction".into()
     }
@@ -348,27 +443,40 @@ pub fn syscall_name(nr: i64) -> &'static str {
     }
 }
 
-pub fn resume_for(core: &Core, space: &Space, idx: usize, mode: Mode, retval: u64, man_mask: Option<u64>) -> Result<Resume> {
+pub fn resume_for(
+    core: &Core,
+    space: &Space,
+    idx: usize,
+    mode: Mode,
+    retval: u64,
+    man_mask: Option<u64>,
+) -> Result<Resume> {
     let t = &core.threads[idx];
     let crashing = idx == 0;
     let mut regs = t.regs;
     let frames_needed = crashing && mode != Mode::InPlace;
     let mut fault: Option<(usize, String)> = None;
-    let frames = if frames_needed { space.unwind(&t.regs, 256) } else { vec![] };
+    let frames = if frames_needed {
+        space.unwind(&t.regs, 256)
+    } else {
+        vec![]
+    };
     if frames_needed {
         for (i, f) in frames.iter().enumerate() {
-            if let Some(s) = &f.signal {
-                if is_fault(s.signo, s.code) {
-                    fault = Some((i, format!("signal {} (code {}) caught by a handler", s.signo, s.code)));
-                }
+            if let Some(s) = &f.signal
+                && is_fault(s.signo, s.code)
+            {
+                fault = Some((
+                    i,
+                    format!("signal {} (code {}) caught by a handler", s.signo, s.code),
+                ));
             }
         }
-        if fault.is_none() {
-            if let Some(si) = &core.siginfo {
-                if is_fault(si.signo, si.code) {
-                    fault = Some((0, format!("signal {} (code {})", si.signo, si.code)));
-                }
-            }
+        if fault.is_none()
+            && let Some(si) = &core.siginfo
+            && is_fault(si.signo, si.code)
+        {
+            fault = Some((0, format!("signal {} (code {})", si.signo, si.code)));
         }
     }
     let use_unwind = match mode {
@@ -378,15 +486,19 @@ pub fn resume_for(core: &Core, space: &Space, idx: usize, mode: Mode, retval: u6
     };
     if !use_unwind {
         let how = restart_syscall(&mut regs);
-        return Ok(Resume { regs, sigmask: t.sighold, how });
+        return Ok(Resume {
+            regs,
+            sigmask: t.sighold,
+            how,
+        });
     }
     let from = fault.as_ref().map(|f| f.0).unwrap_or(0);
     let mut chosen = None;
-    for k in (from + 1)..frames.len() {
-        if frames[k].signal.is_some() {
+    for (k, fr) in frames.iter().enumerate().skip(from + 1) {
+        if fr.signal.is_some() {
             continue;
         }
-        if space.reaches_blocking(frames[k].pc - 1, 2) {
+        if space.reaches_blocking(fr.pc - 1, 2) {
             chosen = Some(k);
             break;
         }
@@ -400,8 +512,22 @@ pub fn resume_for(core: &Core, space: &Space, idx: usize, mode: Mode, retval: u6
     };
     let f = &frames[k];
     let dw = [
-        reg::RAX, reg::RDX, reg::RCX, reg::RBX, reg::RSI, reg::RDI, reg::RBP, reg::RSP, reg::R8, reg::R9, reg::R10,
-        reg::R11, reg::R12, reg::R13, reg::R14, reg::R15,
+        reg::RAX,
+        reg::RDX,
+        reg::RCX,
+        reg::RBX,
+        reg::RSI,
+        reg::RDI,
+        reg::RBP,
+        reg::RSP,
+        reg::R8,
+        reg::R9,
+        reg::R10,
+        reg::R11,
+        reg::R12,
+        reg::R13,
+        reg::R14,
+        reg::R15,
     ];
     for (i, slot) in dw.iter().enumerate() {
         regs[*slot] = f.regs[i].unwrap_or(0);
@@ -440,7 +566,11 @@ pub fn backtrace(space: &Space, regs: &[u64; 27]) -> Vec<String> {
         .iter()
         .enumerate()
         .map(|(i, f)| {
-            let sig = f.signal.as_ref().map(|s| format!("  <signal {} code {}>", s.signo, s.code)).unwrap_or_default();
+            let sig = f
+                .signal
+                .as_ref()
+                .map(|s| format!("  <signal {} code {}>", s.signo, s.code))
+                .unwrap_or_default();
             format!("#{i:<2} {:#014x} {}{sig}", f.pc, space.symbolize(f.pc))
         })
         .collect()

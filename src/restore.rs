@@ -91,7 +91,11 @@ unsafe fn child_main(c: &mut ChildPlan) -> ! {
                 libc::signal(sig, libc::SIG_DFL);
             }
         }
-        let ss = libc::stack_t { ss_sp: std::ptr::null_mut(), ss_flags: libc::SS_DISABLE, ss_size: 0 };
+        let ss = libc::stack_t {
+            ss_sp: std::ptr::null_mut(),
+            ss_flags: libc::SS_DISABLE,
+            ss_size: 0,
+        };
         libc::sigaltstack(&ss, std::ptr::null_mut());
         libc::setsid();
         if let Some(cwd) = &c.cwd {
@@ -100,7 +104,10 @@ unsafe fn child_main(c: &mut ChildPlan) -> ! {
         if let Some(m) = c.umask {
             libc::umask(m);
         }
-        let mut rl = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        let mut rl = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
         libc::getrlimit(libc::RLIMIT_NOFILE, &mut rl);
         rl.rlim_cur = rl.rlim_max;
         libc::setrlimit(libc::RLIMIT_NOFILE, &rl);
@@ -118,7 +125,10 @@ unsafe fn child_main(c: &mut ChildPlan) -> ! {
             libc::fcntl(*fd, libc::F_SETFD, libc::FD_CLOEXEC);
         }
         for (ep, tfd, events, data) in &c.epoll {
-            let mut ev = libc::epoll_event { events: *events, u64: *data };
+            let mut ev = libc::epoll_event {
+                events: *events,
+                u64: *data,
+            };
             libc::epoll_ctl(*ep, libc::EPOLL_CTL_ADD, *tfd, &mut ev);
         }
         let p = libc::mmap(
@@ -150,7 +160,11 @@ fn self_maps() -> Vec<(u64, u64, String)> {
             let range = it.next()?;
             let (a, b) = range.split_once('-')?;
             let name = it.nth(4).unwrap_or("").to_string();
-            Some((u64::from_str_radix(a, 16).ok()?, u64::from_str_radix(b, 16).ok()?, name))
+            Some((
+                u64::from_str_radix(a, 16).ok()?,
+                u64::from_str_radix(b, 16).ok()?,
+                name,
+            ))
         })
         .collect()
 }
@@ -160,7 +174,9 @@ fn pick_trampoline(vmas: &[Vma]) -> Result<u64> {
     let mut cand: u64 = 0x10000000;
     while cand < 0x7f0000000000 {
         let end = cand + PAGE;
-        let clash = vmas.iter().any(|v| v.start < end + PAGE && cand < v.end + PAGE)
+        let clash = vmas
+            .iter()
+            .any(|v| v.start < end + PAGE && cand < v.end + PAGE)
             || mine.iter().any(|(s, e, _)| *s < end && cand < *e);
         if !clash {
             return Ok(cand);
@@ -193,7 +209,13 @@ fn clone_child(want_pid: Option<i32>) -> Result<(i32, bool)> {
         args.set_tid = tids.as_mut_ptr() as u64;
         args.set_tid_size = 1;
     }
-    let rc = unsafe { libc::syscall(libc::SYS_clone3, &mut args as *mut CloneArgs, std::mem::size_of::<CloneArgs>()) };
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_clone3,
+            &mut args as *mut CloneArgs,
+            std::mem::size_of::<CloneArgs>(),
+        )
+    };
     if rc < 0 {
         let e = std::io::Error::last_os_error();
         if want_pid.is_some() {
@@ -204,7 +226,12 @@ fn clone_child(want_pid: Option<i32>) -> Result<(i32, bool)> {
     Ok((rc as i32, want_pid.is_some()))
 }
 
-fn fd_specs(core: &Core, man: Option<&Manifest>, opts: &Opts, notes: &mut Vec<String>) -> Result<Vec<Fd>> {
+fn fd_specs(
+    core: &Core,
+    man: Option<&Manifest>,
+    opts: &Opts,
+    notes: &mut Vec<String>,
+) -> Result<Vec<Fd>> {
     let mut specs: Vec<Fd> = man.map(|m| m.fds.clone()).unwrap_or_default();
     if let Some(p) = &opts.systemd_fds {
         let text = std::fs::read_to_string(p).with_context(|| format!("read {p}"))?;
@@ -233,13 +260,23 @@ fn fd_specs(core: &Core, man: Option<&Manifest>, opts: &Opts, notes: &mut Vec<St
         let wanted_inherit = opts.stdio_inherit;
         if wanted_inherit {
             specs.retain(|s| s.fd != std);
-            specs.push(Fd { fd: std, kind: "inherit".into(), ..Default::default() });
+            specs.push(Fd {
+                fd: std,
+                kind: "inherit".into(),
+                ..Default::default()
+            });
         } else if !present {
-            specs.push(Fd { fd: std, kind: "null".into(), ..Default::default() });
-        } else if let Some(s) = specs.iter_mut().find(|s| s.fd == std) {
-            if s.kind == "chr" && (s.path.starts_with("/dev/pts/") || s.path.starts_with("/dev/tty")) && std::fs::metadata(&s.path).is_err() {
-                s.kind = "null".into();
-            }
+            specs.push(Fd {
+                fd: std,
+                kind: "null".into(),
+                ..Default::default()
+            });
+        } else if let Some(s) = specs.iter_mut().find(|s| s.fd == std)
+            && s.kind == "chr"
+            && (s.path.starts_with("/dev/pts/") || s.path.starts_with("/dev/tty"))
+            && std::fs::metadata(&s.path).is_err()
+        {
+            s.kind = "null".into();
         }
     }
     if man.is_none() && opts.fds.is_empty() && opts.systemd_fds.is_none() {
@@ -255,11 +292,17 @@ fn fd_specs(core: &Core, man: Option<&Manifest>, opts: &Opts, notes: &mut Vec<St
 pub fn find_manifest(core_path: &str, pid: i32) -> Option<String> {
     let p = std::path::Path::new(core_path);
     let dir = p.parent().map(|d| d.to_path_buf()).unwrap_or_default();
-    let dir = if dir.as_os_str().is_empty() { std::path::PathBuf::from(".") } else { dir };
+    let dir = if dir.as_os_str().is_empty() {
+        std::path::PathBuf::from(".")
+    } else {
+        dir
+    };
     let cands = [
         format!("{core_path}.lazarus.json"),
         format!("{core_path}.json"),
-        dir.join(format!("lazarus-{pid}.json")).to_string_lossy().into_owned(),
+        dir.join(format!("lazarus-{pid}.json"))
+            .to_string_lossy()
+            .into_owned(),
     ];
     cands.into_iter().find(|c| std::path::Path::new(c).exists())
 }
@@ -273,11 +316,21 @@ struct Stats {
 fn our_vdso_delta() -> Option<(u64, u64)> {
     let m = self_maps();
     let vdso = m.iter().find(|x| x.2 == "[vdso]")?;
-    let vvar = m.iter().filter(|x| x.2.starts_with("[vvar")).map(|x| x.0).min()?;
+    let vvar = m
+        .iter()
+        .filter(|x| x.2.starts_with("[vvar"))
+        .map(|x| x.0)
+        .min()?;
     Some((vdso.0 - vvar, vdso.1 - vdso.0))
 }
 
-fn write_runs(mem: &File, base: u64, data: &[u8], file_cmp: Option<&[u8]>, stats: &mut Stats) -> Result<()> {
+fn write_runs(
+    mem: &File,
+    base: u64,
+    data: &[u8],
+    file_cmp: Option<&[u8]>,
+    stats: &mut Stats,
+) -> Result<()> {
     let mut i = 0usize;
     let n = data.len();
     while i < n {
@@ -306,7 +359,9 @@ fn write_runs(mem: &File, base: u64, data: &[u8], file_cmp: Option<&[u8]>, stats
         }
         let mut off = i;
         while off < j {
-            let w = mem.write_at(&data[off..j], base + off as u64).with_context(|| format!("write memory at {:#x}", base + off as u64))?;
+            let w = mem
+                .write_at(&data[off..j], base + off as u64)
+                .with_context(|| format!("write memory at {:#x}", base + off as u64))?;
             if w == 0 {
                 bail!("short write at {:#x}", base + off as u64);
             }
@@ -322,7 +377,10 @@ pub fn restore(opts: &Opts) -> Result<i32> {
     let t0 = Instant::now();
     let core = Core::open(&opts.core)?;
     let pid = core.pid();
-    let man_path = opts.manifest.clone().or_else(|| find_manifest(&opts.core, pid));
+    let man_path = opts
+        .manifest
+        .clone()
+        .or_else(|| find_manifest(&opts.core, pid));
     let man = match &man_path {
         Some(p) => Some(Manifest::load(p)?),
         None => None,
@@ -338,20 +396,32 @@ pub fn restore(opts: &Opts) -> Result<i32> {
     let layout = plan::layout(&core, &space, man.as_ref(), &vmas);
     let mut resumes: Vec<Resume> = vec![];
     for i in 0..core.threads.len() {
-        let mmask = man.as_ref().and_then(|m| m.threads.iter().find(|t| t.tid == core.threads[i].tid).map(|t| t.sigblk));
+        let mmask = man.as_ref().and_then(|m| {
+            m.threads
+                .iter()
+                .find(|t| t.tid == core.threads[i].tid)
+                .map(|t| t.sigblk)
+        });
         let r = plan::resume_for(&core, &space, i, opts.mode, opts.retval as u64, mmask)?;
         resumes.push(r);
     }
     if !core.threads.iter().any(|t| t.tid == pid) {
         notes.push(format!("the core has no main thread (tid {pid}): it exited before the dump, so whatever it ran is not coming back"));
     }
-    let comm = core.psinfo.as_ref().map(|p| p.fname.clone()).unwrap_or_default();
+    let comm = core
+        .psinfo
+        .as_ref()
+        .map(|p| p.fname.clone())
+        .unwrap_or_default();
     say(format!(
         "lazarus: core of pid {pid} ({comm}), {} thread{}, {} mappings{}",
         core.threads.len(),
         if core.threads.len() == 1 { "" } else { "s" },
         vmas.len(),
-        man_path.as_ref().map(|p| format!(", fd manifest {p}")).unwrap_or_default()
+        man_path
+            .as_ref()
+            .map(|p| format!(", fd manifest {p}"))
+            .unwrap_or_default()
     ));
     for (i, r) in resumes.iter().enumerate() {
         say(format!("  thread {}: {}", core.threads[i].tid, r.how));
@@ -373,12 +443,21 @@ pub fn restore(opts: &Opts) -> Result<i32> {
     let helper_lo = next_helper;
     let mut file_handles: Vec<(String, File)> = vec![];
     for v in &vmas {
-        if let Kind::File { path, shared, writable, .. } = &v.kind {
+        if let Kind::File {
+            path,
+            shared,
+            writable,
+            ..
+        } = &v.kind
+        {
             if helpers.iter().any(|h| h.0 == *path) {
                 continue;
             }
             let f = if *shared && *writable {
-                std::fs::OpenOptions::new().read(true).write(true).open(path)
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(path)
             } else {
                 File::open(path)
             }
@@ -420,12 +499,22 @@ pub fn restore(opts: &Opts) -> Result<i32> {
     }
     let high = existing_max.max(next_helper) + 1;
     let tramp = pick_trampoline(&vmas)?;
-    let mut ops: Vec<(RawFd, i32)> = prepared.iter().map(|p: &Prepared| (p.fd, p.target)).collect();
+    let mut ops: Vec<(RawFd, i32)> = prepared
+        .iter()
+        .map(|p: &Prepared| (p.fd, p.target))
+        .collect();
     for h in &helpers {
         ops.push((h.1, h.2));
     }
-    let cloexec: Vec<i32> = prepared.iter().filter(|p| p.cloexec).map(|p| p.target).collect();
-    let epoll: Vec<(i32, i32, u32, u64)> = epregs.iter().map(|e: &EpollReg| (e.epfd, e.tfd, e.events, e.data)).collect();
+    let cloexec: Vec<i32> = prepared
+        .iter()
+        .filter(|p| p.cloexec)
+        .map(|p| p.target)
+        .collect();
+    let epoll: Vec<(i32, i32, u32, u64)> = epregs
+        .iter()
+        .map(|e: &EpollReg| (e.epfd, e.tfd, e.events, e.data))
+        .collect();
     let mut code = vec![0x0f, 0x05, 0xcc, 0xcc];
     code.resize(16, 0xcc);
     let mut cp = ChildPlan {
@@ -434,7 +523,10 @@ pub fn restore(opts: &Opts) -> Result<i32> {
         cloexec,
         epoll,
         high,
-        cwd: man.as_ref().filter(|m| !m.cwd.is_empty()).and_then(|m| CString::new(m.cwd.clone()).ok()),
+        cwd: man
+            .as_ref()
+            .filter(|m| !m.cwd.is_empty())
+            .and_then(|m| CString::new(m.cwd.clone()).ok()),
         umask: man.as_ref().map(|m| m.umask),
         tramp,
         tramp_code: code,
@@ -456,7 +548,24 @@ pub fn restore(opts: &Opts) -> Result<i32> {
     for h in &helpers {
         unsafe { libc::close(h.1) };
     }
-    let result = drive(&core, &space, &vmas, &layout, &resumes, child, same, tramp, &helpers, helper_lo, exe_helper, core_helper, man.as_ref(), opts, &mut notes, &file_handles);
+    let result = drive(
+        &core,
+        &space,
+        &vmas,
+        &layout,
+        &resumes,
+        child,
+        same,
+        tramp,
+        &helpers,
+        helper_lo,
+        exe_helper,
+        core_helper,
+        man.as_ref(),
+        opts,
+        &mut notes,
+        &file_handles,
+    );
     let stats = match result {
         Ok(s) => s,
         Err(e) => {
@@ -479,7 +588,11 @@ pub fn restore(opts: &Opts) -> Result<i32> {
     }
     say(format!(
         "lazarus: pid {child} is running again{} ({} threads, {:.1} MiB mapped, {:.1} MiB copied from core, {} files remapped) in {:.1} ms",
-        if same { " with its original pid".to_string() } else { format!(" (was {pid})") },
+        if same {
+            " with its original pid".to_string()
+        } else {
+            format!(" (was {pid})")
+        },
         core.threads.len(),
         stats.mapped as f64 / 1048576.0,
         stats.written as f64 / 1048576.0,
@@ -490,9 +603,15 @@ pub fn restore(opts: &Opts) -> Result<i32> {
         let mut st = 0;
         unsafe { libc::waitpid(child, &mut st, 0) };
         if libc::WIFSIGNALED(st) {
-            say(format!("lazarus: pid {child} died again with signal {}", libc::WTERMSIG(st)));
+            say(format!(
+                "lazarus: pid {child} died again with signal {}",
+                libc::WTERMSIG(st)
+            ));
         } else {
-            say(format!("lazarus: pid {child} exited with status {}", libc::WEXITSTATUS(st)));
+            say(format!(
+                "lazarus: pid {child} exited with status {}",
+                libc::WEXITSTATUS(st)
+            ));
         }
     }
     Ok(child)
@@ -519,13 +638,24 @@ fn drive(
 ) -> Result<Stats> {
     let st = ptrace::wait_stop(child)?;
     if libc::WSTOPSIG(st) != libc::SIGSTOP {
-        bail!("restore stub stopped with unexpected signal {}", libc::WSTOPSIG(st));
+        bail!(
+            "restore stub stopped with unexpected signal {}",
+            libc::WSTOPSIG(st)
+        );
     }
     ptrace::setoptions(child, libc::PTRACE_O_EXITKILL | libc::PTRACE_O_TRACECLONE)?;
     let rem = Remote::new(child, tramp)?;
-    let mut stats = Stats { written: 0, mapped: 0, files: 0 };
+    let mut stats = Stats {
+        written: 0,
+        mapped: 0,
+        files: 0,
+    };
     rem.check(libc::SYS_munmap, &[0, tramp], "munmap low")?;
-    rem.check(libc::SYS_munmap, &[tramp + PAGE, TASK_END - tramp - PAGE], "munmap high")?;
+    rem.check(
+        libc::SYS_munmap,
+        &[tramp + PAGE, TASK_END - tramp - PAGE],
+        "munmap high",
+    )?;
     let scratch = tramp + 0x100;
     let mut fixups: Vec<(u64, u64, i32)> = vec![];
     for v in vmas {
@@ -537,21 +667,57 @@ fn drive(
             Kind::Reserve => {
                 rem.check(
                     libc::SYS_mmap,
-                    &[v.start, len, 0, (libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED | libc::MAP_NORESERVE) as u64, u64::MAX, 0],
+                    &[
+                        v.start,
+                        len,
+                        0,
+                        (libc::MAP_PRIVATE
+                            | libc::MAP_ANONYMOUS
+                            | libc::MAP_FIXED
+                            | libc::MAP_NORESERVE) as u64,
+                        u64::MAX,
+                        0,
+                    ],
                     "mmap reserve",
                 )?;
                 continue;
             }
-            Kind::File { path, offset, shared, .. } => {
+            Kind::File {
+                path,
+                offset,
+                shared,
+                ..
+            } => {
                 let h = helpers.iter().find(|h| h.0 == *path).unwrap();
-                let flags = if *shared { libc::MAP_SHARED } else { libc::MAP_PRIVATE } | libc::MAP_FIXED;
-                let prot = if has_data && !shared { v.prot | libc::PROT_WRITE } else { v.prot };
-                let rc = rem.syscall(libc::SYS_mmap, &[v.start, len, prot as u64, flags as u64, h.2 as u64, *offset])?;
+                let flags = if *shared {
+                    libc::MAP_SHARED
+                } else {
+                    libc::MAP_PRIVATE
+                } | libc::MAP_FIXED;
+                let prot = if has_data && !shared {
+                    v.prot | libc::PROT_WRITE
+                } else {
+                    v.prot
+                };
+                let rc = rem.syscall(
+                    libc::SYS_mmap,
+                    &[v.start, len, prot as u64, flags as u64, h.2 as u64, *offset],
+                )?;
                 if rc < 0 {
-                    notes.push(format!("{path}: mmap failed ({}), using anonymous memory", std::io::Error::from_raw_os_error(-rc as i32)));
+                    notes.push(format!(
+                        "{path}: mmap failed ({}), using anonymous memory",
+                        std::io::Error::from_raw_os_error(-rc as i32)
+                    ));
                     rem.check(
                         libc::SYS_mmap,
-                        &[v.start, len, (v.prot | libc::PROT_WRITE) as u64, (libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED) as u64, u64::MAX, 0],
+                        &[
+                            v.start,
+                            len,
+                            (v.prot | libc::PROT_WRITE) as u64,
+                            (libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED) as u64,
+                            u64::MAX,
+                            0,
+                        ],
                         "mmap anon fallback",
                     )?;
                     fixups.push((v.start, len, v.prot));
@@ -563,23 +729,47 @@ fn drive(
                 }
             }
             Kind::Anon { shared, stack } => {
-                let mut flags = if *shared { libc::MAP_SHARED } else { libc::MAP_PRIVATE } | libc::MAP_ANONYMOUS | libc::MAP_FIXED;
+                let mut flags = if *shared {
+                    libc::MAP_SHARED
+                } else {
+                    libc::MAP_PRIVATE
+                } | libc::MAP_ANONYMOUS
+                    | libc::MAP_FIXED;
                 if *stack {
                     flags |= libc::MAP_GROWSDOWN;
                 }
-                let lazy_ok = opts.lazy && !shared && seg.map(|s| s.offset % PAGE == 0 && s.filesz == len).unwrap_or(false);
+                let lazy_ok = opts.lazy
+                    && !shared
+                    && seg
+                        .map(|s| s.offset % PAGE == 0 && s.filesz == len)
+                        .unwrap_or(false);
                 if lazy_ok {
                     let s = seg.unwrap();
                     rem.check(
                         libc::SYS_mmap,
-                        &[v.start, len, v.prot as u64, (libc::MAP_PRIVATE | libc::MAP_FIXED) as u64, core_helper.unwrap() as u64, s.offset],
+                        &[
+                            v.start,
+                            len,
+                            v.prot as u64,
+                            (libc::MAP_PRIVATE | libc::MAP_FIXED) as u64,
+                            core_helper.unwrap() as u64,
+                            s.offset,
+                        ],
                         "mmap core",
                     )?;
                     stats.mapped += len;
                     continue;
                 }
-                let prot = if has_data { v.prot | libc::PROT_WRITE } else { v.prot };
-                rem.check(libc::SYS_mmap, &[v.start, len, prot as u64, flags as u64, u64::MAX, 0], &format!("mmap anon {:#x}", v.start))?;
+                let prot = if has_data {
+                    v.prot | libc::PROT_WRITE
+                } else {
+                    v.prot
+                };
+                rem.check(
+                    libc::SYS_mmap,
+                    &[v.start, len, prot as u64, flags as u64, u64::MAX, 0],
+                    &format!("mmap anon {:#x}", v.start),
+                )?;
                 if prot != v.prot {
                     fixups.push((v.start, len, v.prot));
                 }
@@ -587,7 +777,10 @@ fn drive(
         }
         stats.mapped += len;
     }
-    let mem = std::fs::OpenOptions::new().read(true).write(true).open(format!("/proc/{child}/mem"))?;
+    let mem = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(format!("/proc/{child}/mem"))?;
     for v in vmas {
         let seg = match v.seg {
             Some(i) => &core.segments[i],
@@ -598,7 +791,12 @@ fn drive(
         }
         let data = core.seg_data(seg);
         match &v.kind {
-            Kind::File { path, offset, shared, .. } => {
+            Kind::File {
+                path,
+                offset,
+                shared,
+                ..
+            } => {
                 if *shared {
                     continue;
                 }
@@ -625,18 +823,30 @@ fn drive(
         match our_vdso_delta() {
             Some((delta, size)) => {
                 if let Some(theirs) = core.read(vdso, size as usize) {
-                    let ours = unsafe { std::slice::from_raw_parts(self_maps().iter().find(|x| x.2 == "[vdso]").unwrap().0 as *const u8, size as usize) };
+                    let ours = unsafe {
+                        std::slice::from_raw_parts(
+                            self_maps().iter().find(|x| x.2 == "[vdso]").unwrap().0 as *const u8,
+                            size as usize,
+                        )
+                    };
                     if theirs != ours {
                         notes.push("vdso differs from this kernel's; time functions may misbehave (core from another kernel?)".into());
                     }
                 }
                 let rc = rem.syscall(libc::SYS_arch_prctl, &[0x2003, vdso - delta])?;
-                let maps = std::fs::read_to_string(format!("/proc/{child}/maps")).unwrap_or_default();
-                let placed = maps.lines().any(|l| l.ends_with("[vdso]") && l.starts_with(&format!("{vdso:x}-")));
+                let maps =
+                    std::fs::read_to_string(format!("/proc/{child}/maps")).unwrap_or_default();
+                let placed = maps
+                    .lines()
+                    .any(|l| l.ends_with("[vdso]") && l.starts_with(&format!("{vdso:x}-")));
                 if rc < 0 || !placed {
                     bail!(
                         "could not place the vdso at {vdso:#x} ({}); is the core from this kernel?",
-                        if rc < 0 { std::io::Error::from_raw_os_error(-rc as i32).to_string() } else { "kernel chose another address".into() }
+                        if rc < 0 {
+                            std::io::Error::from_raw_os_error(-rc as i32).to_string()
+                        } else {
+                            "kernel chose another address".into()
+                        }
                     );
                 }
             }
@@ -664,21 +874,38 @@ fn drive(
     let auxv = &core.auxv_raw[..core.auxv_raw.len().min(0x600)];
     buf[88..96].copy_from_slice(&auxv_addr.to_le_bytes());
     buf[96..100].copy_from_slice(&(auxv.len() as u32).to_le_bytes());
-    buf[100..104].copy_from_slice(&(exe_helper.map(|x| x as u32).unwrap_or(u32::MAX)).to_le_bytes());
+    buf[100..104]
+        .copy_from_slice(&(exe_helper.map(|x| x as u32).unwrap_or(u32::MAX)).to_le_bytes());
     ptrace::mem_write(child, scratch, &buf)?;
     ptrace::mem_write(child, auxv_addr, auxv)?;
-    let rc = rem.syscall(libc::SYS_prctl, &[libc::PR_SET_MM as u64, 14, scratch, 104, 0])?;
+    let rc = rem.syscall(
+        libc::SYS_prctl,
+        &[libc::PR_SET_MM as u64, 14, scratch, 104, 0],
+    )?;
     if rc < 0 {
         buf[100..104].copy_from_slice(&u32::MAX.to_le_bytes());
         ptrace::mem_write(child, scratch, &buf)?;
-        let rc2 = rem.syscall(libc::SYS_prctl, &[libc::PR_SET_MM as u64, 14, scratch, 104, 0])?;
+        let rc2 = rem.syscall(
+            libc::SYS_prctl,
+            &[libc::PR_SET_MM as u64, 14, scratch, 104, 0],
+        )?;
         if rc2 < 0 {
-            notes.push(format!("PR_SET_MM_MAP failed ({}); brk and /proc cmdline not restored", std::io::Error::from_raw_os_error(-rc2 as i32)));
+            notes.push(format!(
+                "PR_SET_MM_MAP failed ({}); brk and /proc cmdline not restored",
+                std::io::Error::from_raw_os_error(-rc2 as i32)
+            ));
         } else {
-            notes.push(format!("/proc/{child}/exe could not be set ({})", std::io::Error::from_raw_os_error(-rc as i32)));
+            notes.push(format!(
+                "/proc/{child}/exe could not be set ({})",
+                std::io::Error::from_raw_os_error(-rc as i32)
+            ));
         }
     }
-    let comm = core.psinfo.as_ref().map(|p| p.fname.clone()).unwrap_or_default();
+    let comm = core
+        .psinfo
+        .as_ref()
+        .map(|p| p.fname.clone())
+        .unwrap_or_default();
     let set_name = |r: &Remote, name: &str| -> Result<()> {
         if name.is_empty() {
             return Ok(());
@@ -696,7 +923,12 @@ fn drive(
             continue;
         }
         let mut args = [0u8; 88];
-        let flags = (libc::CLONE_VM | libc::CLONE_FS | libc::CLONE_FILES | libc::CLONE_SIGHAND | libc::CLONE_THREAD | libc::CLONE_SYSVSEM) as u64;
+        let flags = (libc::CLONE_VM
+            | libc::CLONE_FS
+            | libc::CLONE_FILES
+            | libc::CLONE_SIGHAND
+            | libc::CLONE_THREAD
+            | libc::CLONE_SYSVSEM) as u64;
         args[0..8].copy_from_slice(&flags.to_le_bytes());
         let tid_addr = scratch + 0x180;
         if same {
@@ -715,7 +947,9 @@ fn drive(
         let off = m.find_symbol("__rseq_offset")?;
         let size = m.find_symbol("__rseq_size")?;
         let off = core.read_u64(off)? as i64;
-        let size = core.read(size, 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()))?;
+        let size = core
+            .read(size, 4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))?;
         if size == 0 { None } else { Some(off) }
     });
     let mut rseq_fail = None;
@@ -726,9 +960,14 @@ fn drive(
     for (i, r) in &all {
         let t = &core.threads[*i];
         let fs = t.regs[reg::FS_BASE];
-        let tid_off = [0x2d0u64].into_iter().chain((0..0x800u64).step_by(4)).find(|o| {
-            core.read(fs + o, 4).map(|b| i32::from_le_bytes(b.try_into().unwrap()) == t.tid).unwrap_or(false)
-        });
+        let tid_off = [0x2d0u64]
+            .into_iter()
+            .chain((0..0x800u64).step_by(4))
+            .find(|o| {
+                core.read(fs + o, 4)
+                    .map(|b| i32::from_le_bytes(b.try_into().unwrap()) == t.tid)
+                    .unwrap_or(false)
+            });
         if let Some(off) = tid_off {
             if r.tid != t.tid {
                 ptrace::mem_write(child, fs + off, &r.tid.to_le_bytes())?;
@@ -746,20 +985,27 @@ fn drive(
             }
         }
         let ti = man.and_then(|m| m.threads.iter().find(|x| x.tid == t.tid));
-        if let Some(ti) = ti {
-            if ti.altstack_size > 0 && ti.altstack_flags & libc::SS_DISABLE == 0 {
-                let mut ss = [0u8; 24];
-                ss[0..8].copy_from_slice(&ti.altstack_sp.to_le_bytes());
-                ss[16..24].copy_from_slice(&ti.altstack_size.to_le_bytes());
-                ptrace::mem_write(child, scratch + 0xc0, &ss)?;
-                r.syscall(libc::SYS_sigaltstack, &[scratch + 0xc0, 0])?;
-            }
+        if let Some(ti) = ti
+            && ti.altstack_size > 0
+            && ti.altstack_flags & libc::SS_DISABLE == 0
+        {
+            let mut ss = [0u8; 24];
+            ss[0..8].copy_from_slice(&ti.altstack_sp.to_le_bytes());
+            ss[16..24].copy_from_slice(&ti.altstack_size.to_le_bytes());
+            ptrace::mem_write(child, scratch + 0xc0, &ss)?;
+            r.syscall(libc::SYS_sigaltstack, &[scratch + 0xc0, 0])?;
         }
-        let name = ti.map(|x| x.comm.clone()).filter(|c| !c.is_empty()).unwrap_or_else(|| comm.clone());
+        let name = ti
+            .map(|x| x.comm.clone())
+            .filter(|c| !c.is_empty())
+            .unwrap_or_else(|| comm.clone());
         set_name(r, &name)?;
     }
     if let Some(rc) = rseq_fail {
-        notes.push(format!("rseq re-registration failed ({})", std::io::Error::from_raw_os_error(-rc as i32)));
+        notes.push(format!(
+            "rseq re-registration failed ({})",
+            std::io::Error::from_raw_os_error(-rc as i32)
+        ));
     }
     let mut actions: Vec<(i32, u64, u64, u64, u64)> = vec![];
     if let Some(m) = man {
@@ -772,14 +1018,18 @@ fn drive(
                     actions.push((s, 1, 0, 0, 0));
                 }
             }
-            let caught: Vec<i32> = (1..65).filter(|s| m.sigcgt & (1u64 << (s - 1)) != 0).collect();
+            let caught: Vec<i32> = (1..65)
+                .filter(|s| m.sigcgt & (1u64 << (s - 1)) != 0)
+                .collect();
             if !caught.is_empty() {
                 notes.push(format!("signal handlers for {caught:?} were not captured; those signals use default actions"));
             }
         }
     } else if !opts.keep_sigpipe {
         actions.push((libc::SIGPIPE, 1, 0, 0, 0));
-        notes.push("no manifest: SIGPIPE set to ignored (use --keep-sigpipe to leave it default)".into());
+        notes.push(
+            "no manifest: SIGPIPE set to ignored (use --keep-sigpipe to leave it default)".into(),
+        );
     }
     for (sig, h, f, rs, mk) in actions {
         if sig == libc::SIGKILL || sig == libc::SIGSTOP {
@@ -795,11 +1045,17 @@ fn drive(
     }
     if let Some(m) = man {
         for rl in &m.rlimits {
-            let lim = libc::rlimit64 { rlim_cur: rl.soft, rlim_max: rl.hard };
+            let lim = libc::rlimit64 {
+                rlim_cur: rl.soft,
+                rlim_max: rl.hard,
+            };
             unsafe { libc::prlimit64(child, rl.resource as u32, &lim, std::ptr::null_mut()) };
         }
     } else {
-        let mut lim = libc::rlimit64 { rlim_cur: 0, rlim_max: 0 };
+        let mut lim = libc::rlimit64 {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
         unsafe {
             libc::prlimit64(0, libc::RLIMIT_NOFILE, std::ptr::null(), &mut lim);
             libc::prlimit64(child, libc::RLIMIT_NOFILE, &lim, std::ptr::null_mut());
@@ -807,16 +1063,31 @@ fn drive(
     }
     let (uid, gid) = match man {
         Some(m) => (m.uid, m.gid),
-        None => core.psinfo.as_ref().map(|p| (p.uid, p.gid)).unwrap_or((0, 0)),
+        None => core
+            .psinfo
+            .as_ref()
+            .map(|p| (p.uid, p.gid))
+            .unwrap_or((0, 0)),
     };
     let me = unsafe { libc::getuid() };
     if me == 0 && (uid != 0 || gid != 0) {
         rem.syscall(libc::SYS_setgroups, &[0, 0])?;
-        rem.check(libc::SYS_setresgid, &[gid as u64, gid as u64, gid as u64], "setresgid")?;
-        rem.check(libc::SYS_setresuid, &[uid as u64, uid as u64, uid as u64], "setresuid")?;
+        rem.check(
+            libc::SYS_setresgid,
+            &[gid as u64, gid as u64, gid as u64],
+            "setresgid",
+        )?;
+        rem.check(
+            libc::SYS_setresuid,
+            &[uid as u64, uid as u64, uid as u64],
+            "setresuid",
+        )?;
         rem.syscall(libc::SYS_prctl, &[libc::PR_SET_DUMPABLE as u64, 1])?;
     }
-    rem.syscall(libc::SYS_close_range, &[helper_lo as u64, u32::MAX as u64, 0])?;
+    rem.syscall(
+        libc::SYS_close_range,
+        &[helper_lo as u64, u32::MAX as u64, 0],
+    )?;
     for (i, r) in &all {
         if *i == leader_idx {
             continue;
@@ -824,10 +1095,20 @@ fn drive(
         let mut b = [0u8; 8];
         b.copy_from_slice(&resumes[*i].sigmask.to_le_bytes());
         ptrace::mem_write(child, scratch + 0xd0, &b)?;
-        r.syscall(libc::SYS_rt_sigprocmask, &[libc::SIG_SETMASK as u64, scratch + 0xd0, 0, 8])?;
+        r.syscall(
+            libc::SYS_rt_sigprocmask,
+            &[libc::SIG_SETMASK as u64, scratch + 0xd0, 0, 8],
+        )?;
     }
-    ptrace::mem_write(child, scratch + 0xd0, &resumes[leader_idx].sigmask.to_le_bytes())?;
-    rem.syscall(libc::SYS_rt_sigprocmask, &[libc::SIG_SETMASK as u64, scratch + 0xd0, 0, 8])?;
+    ptrace::mem_write(
+        child,
+        scratch + 0xd0,
+        &resumes[leader_idx].sigmask.to_le_bytes(),
+    )?;
+    rem.syscall(
+        libc::SYS_rt_sigprocmask,
+        &[libc::SIG_SETMASK as u64, scratch + 0xd0, 0, 8],
+    )?;
     rem.check(libc::SYS_munmap, &[tramp, PAGE], "munmap trampoline")?;
     let finish = |tid: i32, base: &[u64; 27], idx: usize| -> Result<()> {
         let t = &core.threads[idx];
@@ -837,15 +1118,13 @@ fn drive(
         }
         r[reg::EFLAGS] = (r[reg::EFLAGS] & 0xcd5) | 0x202;
         let mut fpu_done = false;
-        if let Some(x) = &t.xstate {
-            if ptrace::setregset(tid, NT_X86_XSTATE, x).is_ok() {
-                fpu_done = true;
-            }
+        if let Some(x) = &t.xstate
+            && ptrace::setregset(tid, NT_X86_XSTATE, x).is_ok()
+        {
+            fpu_done = true;
         }
-        if !fpu_done {
-            if let Some(f) = &t.fpregs {
-                ptrace::setregset(tid, NT_PRFPREG, f)?;
-            }
+        if !fpu_done && let Some(f) = &t.fpregs {
+            ptrace::setregset(tid, NT_PRFPREG, f)?;
         }
         ptrace::setregs(tid, &r)?;
         Ok(())
@@ -860,4 +1139,3 @@ fn drive(
     ptrace::detach(child, 0)?;
     Ok(stats)
 }
-

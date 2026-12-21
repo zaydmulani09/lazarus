@@ -26,7 +26,10 @@ pub fn setregs(tid: i32, r: &Regs) -> Result<()> {
 
 pub fn getregset(tid: i32, kind: u32, size: usize) -> Result<Vec<u8>> {
     let mut buf = vec![0u8; size];
-    let mut iov = libc::iovec { iov_base: buf.as_mut_ptr() as *mut _, iov_len: size };
+    let mut iov = libc::iovec {
+        iov_base: buf.as_mut_ptr() as *mut _,
+        iov_len: size,
+    };
     let rc = unsafe { libc::ptrace(libc::PTRACE_GETREGSET, tid, kind as usize, &mut iov) };
     if rc < 0 {
         return Err(err("PTRACE_GETREGSET"));
@@ -36,7 +39,10 @@ pub fn getregset(tid: i32, kind: u32, size: usize) -> Result<Vec<u8>> {
 }
 
 pub fn setregset(tid: i32, kind: u32, data: &[u8]) -> Result<()> {
-    let mut iov = libc::iovec { iov_base: data.as_ptr() as *mut _, iov_len: data.len() };
+    let mut iov = libc::iovec {
+        iov_base: data.as_ptr() as *mut _,
+        iov_len: data.len(),
+    };
     let rc = unsafe { libc::ptrace(libc::PTRACE_SETREGSET, tid, kind as usize, &mut iov) };
     if rc < 0 {
         return Err(err("PTRACE_SETREGSET"));
@@ -72,14 +78,6 @@ pub fn detach(tid: i32, sig: i32) -> Result<()> {
     let rc = unsafe { libc::ptrace(libc::PTRACE_DETACH, tid, 0, sig as usize) };
     if rc < 0 {
         return Err(err("PTRACE_DETACH"));
-    }
-    Ok(())
-}
-
-pub fn cont(tid: i32, sig: i32) -> Result<()> {
-    let rc = unsafe { libc::ptrace(libc::PTRACE_CONT, tid, 0, sig as usize) };
-    if rc < 0 {
-        return Err(err("PTRACE_CONT"));
     }
     Ok(())
 }
@@ -164,7 +162,10 @@ impl Remote {
                 }
                 break;
             }
-            bail!("remote syscall {nr} in {} stopped by signal {sig}", self.tid);
+            bail!(
+                "remote syscall {nr} in {} stopped by signal {sig}",
+                self.tid
+            );
         }
         let out = getregs(self.tid)?;
         Ok(out[crate::core::reg::RAX] as i64)
@@ -181,7 +182,10 @@ impl Remote {
 
 pub fn mem_write(pid: i32, addr: u64, data: &[u8]) -> Result<()> {
     use std::os::unix::fs::FileExt;
-    let f = std::fs::OpenOptions::new().read(true).write(true).open(format!("/proc/{pid}/mem"))?;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(format!("/proc/{pid}/mem"))?;
     let mut off = 0usize;
     while off < data.len() {
         let n = f.write_at(&data[off..], addr + off as u64)?;
@@ -201,7 +205,10 @@ pub fn mem_read(pid: i32, addr: u64, len: usize) -> Result<Vec<u8>> {
     while off < len {
         let n = f.read_at(&mut buf[off..], addr + off as u64)?;
         if n == 0 {
-            bail!("short read from /proc/{pid}/mem at {:#x}", addr + off as u64);
+            bail!(
+                "short read from /proc/{pid}/mem at {:#x}",
+                addr + off as u64
+            );
         }
         off += n;
     }

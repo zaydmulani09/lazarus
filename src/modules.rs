@@ -4,6 +4,8 @@ use object::{Object, ObjectSection, ObjectSegment, ObjectSymbol};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+type Range = (u64, u64, u64);
+
 pub struct Module {
     pub path: String,
     pub start: u64,
@@ -25,8 +27,20 @@ pub struct Space<'a> {
 }
 
 pub const BLOCKING: &[&str] = &[
-    "epoll_wait", "epoll_pwait", "epoll_pwait2", "poll", "__poll", "ppoll", "select", "__select", "pselect",
-    "accept", "accept4", "uv_run", "event_base_loop", "aeMain",
+    "epoll_wait",
+    "epoll_pwait",
+    "epoll_pwait2",
+    "poll",
+    "__poll",
+    "ppoll",
+    "select",
+    "__select",
+    "pselect",
+    "accept",
+    "accept4",
+    "uv_run",
+    "event_base_loop",
+    "aeMain",
 ];
 
 fn le64(b: &[u8]) -> u64 {
@@ -58,10 +72,10 @@ impl Module {
         let mut plt = vec![];
         for sec in obj.sections() {
             let name = sec.name().unwrap_or("");
-            if name == ".eh_frame" {
-                if let Some((off, size)) = sec.file_range() {
-                    eh_frame = Some((sec.address(), off as usize, size as usize));
-                }
+            if name == ".eh_frame"
+                && let Some((off, size)) = sec.file_range()
+            {
+                eh_frame = Some((sec.address(), off as usize, size as usize));
             }
             if name == ".plt" || name == ".plt.sec" || name == ".plt.got" {
                 plt.push((sec.address().wrapping_add(bias), sec.size()));
@@ -69,23 +83,27 @@ impl Module {
         }
         let mut syms = vec![];
         for s in obj.symbols().chain(obj.dynamic_symbols()) {
-            if s.kind() == object::SymbolKind::Text && s.address() != 0 {
-                if let Ok(n) = s.name() {
-                    syms.push((s.address().wrapping_add(bias), s.size(), n.to_string()));
-                }
+            if s.kind() == object::SymbolKind::Text
+                && s.address() != 0
+                && let Ok(n) = s.name()
+            {
+                syms.push((s.address().wrapping_add(bias), s.size(), n.to_string()));
             }
         }
         syms.sort_by_key(|s| s.0);
         let mut got_names = HashMap::new();
-        if let (Some(rels), Some(dynsyms)) = (obj.dynamic_relocations(), obj.dynamic_symbol_table()) {
+        if let (Some(rels), Some(dynsyms)) = (obj.dynamic_relocations(), obj.dynamic_symbol_table())
+        {
             use object::ObjectSymbolTable;
             for (off, rel) in rels {
-                if let object::RelocationTarget::Symbol(idx) = rel.target() {
-                    if let Ok(sym) = dynsyms.symbol_by_index(idx) {
-                        if let Ok(n) = sym.name() {
-                            got_names.insert(off.wrapping_add(bias), n.split('@').next().unwrap_or(n).to_string());
-                        }
-                    }
+                if let object::RelocationTarget::Symbol(idx) = rel.target()
+                    && let Ok(sym) = dynsyms.symbol_by_index(idx)
+                    && let Ok(n) = sym.name()
+                {
+                    got_names.insert(
+                        off.wrapping_add(bias),
+                        n.split('@').next().unwrap_or(n).to_string(),
+                    );
                 }
             }
         }
@@ -154,11 +172,11 @@ impl Module {
         if let Some((eh, bases)) = self.ehf() {
             let mut entries = eh.entries(&bases);
             while let Ok(Some(e)) = entries.next() {
-                if let gimli::CieOrFde::Fde(partial) = e {
-                    if let Ok(fde) = partial.parse(EhFrame::cie_from_offset) {
-                        let off = fde.offset();
-                        v.push((fde.initial_address(), fde.len(), off));
-                    }
+                if let gimli::CieOrFde::Fde(partial) = e
+                    && let Ok(fde) = partial.parse(EhFrame::cie_from_offset)
+                {
+                    let off = fde.offset();
+                    v.push((fde.initial_address(), fde.len(), off));
                 }
             }
         }
@@ -175,7 +193,11 @@ impl Module {
             return None;
         }
         let (s, l, _) = list[i - 1];
-        if rel < s + l { Some((s.wrapping_add(self.bias), s.wrapping_add(self.bias) + l)) } else { None }
+        if rel < s + l {
+            Some((s.wrapping_add(self.bias), s.wrapping_add(self.bias) + l))
+        } else {
+            None
+        }
     }
 
     pub fn symbol(&self, addr: u64) -> Option<(String, u64)> {
@@ -184,7 +206,11 @@ impl Module {
             return None;
         }
         let (s, size, ref n) = self.syms[i - 1];
-        if size == 0 || addr < s + size.max(1) { Some((n.clone(), addr - s)) } else { None }
+        if size == 0 || addr < s + size.max(1) {
+            Some((n.clone(), addr - s))
+        } else {
+            None
+        }
     }
 
     pub fn find_symbol(&self, name: &str) -> Option<u64> {
@@ -226,7 +252,6 @@ pub struct Frame {
     pub pc: u64,
     pub regs: [Option<u64>; 17],
     pub signal: Option<SignalFrame>,
-    pub module: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -237,31 +262,56 @@ pub struct SignalFrame {
 }
 
 const DW: [usize; 16] = [
-    reg::RAX, reg::RDX, reg::RCX, reg::RBX, reg::RSI, reg::RDI, reg::RBP, reg::RSP,
-    reg::R8, reg::R9, reg::R10, reg::R11, reg::R12, reg::R13, reg::R14, reg::R15,
+    reg::RAX,
+    reg::RDX,
+    reg::RCX,
+    reg::RBX,
+    reg::RSI,
+    reg::RDI,
+    reg::RBP,
+    reg::RSP,
+    reg::R8,
+    reg::R9,
+    reg::R10,
+    reg::R11,
+    reg::R12,
+    reg::R13,
+    reg::R14,
+    reg::R15,
 ];
 const SC: [u16; 16] = [13, 12, 14, 11, 9, 8, 10, 15, 0, 1, 2, 3, 4, 5, 6, 7];
 const CALLEE_SAVED: [u16; 7] = [3, 6, 7, 12, 13, 14, 15];
 
 impl<'a> Space<'a> {
     pub fn new(core: &'a Core) -> Space<'a> {
-        let mut by_path: Vec<(String, Vec<(u64, u64, u64)>)> = vec![];
+        let mut by_path: Vec<(String, Vec<Range>)> = vec![];
         for f in &core.files {
             match by_path.iter_mut().find(|(p, _)| *p == f.path) {
                 Some((_, v)) => v.push((f.start, f.end, f.offset)),
                 None => by_path.push((f.path.clone(), vec![(f.start, f.end, f.offset)])),
             }
         }
-        let modules = by_path.iter().filter_map(|(p, m)| Module::load(p, m)).collect();
-        Space { core, modules, reach_cache: RefCell::new(HashMap::new()) }
+        let modules = by_path
+            .iter()
+            .filter_map(|(p, m)| Module::load(p, m))
+            .collect();
+        Space {
+            core,
+            modules,
+            reach_cache: RefCell::new(HashMap::new()),
+        }
     }
 
     pub fn module_by_path(&self, path: &str) -> Option<&Module> {
-        self.modules.iter().find(|m| m.path == path.trim_end_matches(" (deleted)"))
+        self.modules
+            .iter()
+            .find(|m| m.path == path.trim_end_matches(" (deleted)"))
     }
 
     pub fn module_at(&self, addr: u64) -> Option<usize> {
-        self.modules.iter().position(|m| m.ranges.iter().any(|(s, e, _)| addr >= *s && addr < *e))
+        self.modules
+            .iter()
+            .position(|m| m.ranges.iter().any(|(s, e, _)| addr >= *s && addr < *e))
     }
 
     pub fn read(&self, addr: u64, len: usize) -> Option<Vec<u8>> {
@@ -277,7 +327,13 @@ impl<'a> Space<'a> {
     }
 
     pub fn module_by_name(&self, needle: &str) -> Option<&Module> {
-        self.modules.iter().find(|m| m.path.rsplit('/').next().map(|b| b.starts_with(needle)).unwrap_or(false))
+        self.modules.iter().find(|m| {
+            m.path
+                .rsplit('/')
+                .next()
+                .map(|b| b.starts_with(needle))
+                .unwrap_or(false)
+        })
     }
 
     pub fn symbolize(&self, addr: u64) -> String {
@@ -297,10 +353,20 @@ impl<'a> Space<'a> {
         }
     }
 
-    fn eval(&self, m: &Module, expr: &gimli::UnwindExpression<usize>, regs: &[Option<u64>; 17], initial: Option<u64>) -> Option<u64> {
+    fn eval(
+        &self,
+        m: &Module,
+        expr: &gimli::UnwindExpression<usize>,
+        regs: &[Option<u64>; 17],
+        initial: Option<u64>,
+    ) -> Option<u64> {
         let (eh, _) = m.ehf()?;
         let e = expr.get(&eh).ok()?;
-        let enc = gimli::Encoding { address_size: 8, format: gimli::Format::Dwarf32, version: 4 };
+        let enc = gimli::Encoding {
+            address_size: 8,
+            format: gimli::Format::Dwarf32,
+            version: 4,
+        };
         let mut ev = e.evaluation(enc);
         if let Some(v) = initial {
             ev.set_initial_value(v);
@@ -329,7 +395,9 @@ impl<'a> Space<'a> {
     }
 
     fn is_sigreturn(&self, pc: u64) -> bool {
-        self.read(pc, 9).map(|b| b == [0x48, 0xc7, 0xc0, 0x0f, 0x00, 0x00, 0x00, 0x0f, 0x05]).unwrap_or(false)
+        self.read(pc, 9)
+            .map(|b| b == [0x48, 0xc7, 0xc0, 0x0f, 0x00, 0x00, 0x00, 0x0f, 0x05])
+            .unwrap_or(false)
     }
 
     pub fn unwind(&self, regs: &[u64; 27], max: usize) -> Vec<Frame> {
@@ -359,14 +427,28 @@ impl<'a> Space<'a> {
                 next[16] = self.read_u64(sc + 16 * 8);
                 let mask = self.read_u64(sp + 296).unwrap_or(0);
                 let info = sp + 304;
-                let signo = self.read(info, 4).map(|b| i32::from_le_bytes(b[..4].try_into().unwrap())).unwrap_or(0);
-                let code = self.read(info + 8, 4).map(|b| i32::from_le_bytes(b[..4].try_into().unwrap())).unwrap_or(0);
-                frames.push(Frame { pc, regs: cur, signal: Some(SignalFrame { signo, code, mask }), module });
+                let signo = self
+                    .read(info, 4)
+                    .map(|b| i32::from_le_bytes(b[..4].try_into().unwrap()))
+                    .unwrap_or(0);
+                let code = self
+                    .read(info + 8, 4)
+                    .map(|b| i32::from_le_bytes(b[..4].try_into().unwrap()))
+                    .unwrap_or(0);
+                frames.push(Frame {
+                    pc,
+                    regs: cur,
+                    signal: Some(SignalFrame { signo, code, mask }),
+                });
                 cur = next;
                 after_signal = true;
                 continue;
             }
-            frames.push(Frame { pc, regs: cur, signal: None, module });
+            frames.push(Frame {
+                pc,
+                regs: cur,
+                signal: None,
+            });
             let lookup = if after_signal { pc } else { pc - 1 };
             after_signal = false;
             let mut next = [None; 17];
@@ -382,45 +464,57 @@ impl<'a> Space<'a> {
                     let i = list.partition_point(|x| x.0 <= rel);
                     if i > 0 && rel < list[i - 1].0 + list[i - 1].1 {
                         let mut ctx = gimli::UnwindContext::new();
-                        if let Ok(fde) = eh.fde_from_offset(&bases, gimli::EhFrameOffset(list[i - 1].2), EhFrame::cie_from_offset) {
-                            if let Ok(row) = fde.unwind_info_for_address(&eh, &bases, &mut ctx, rel) {
-                                let cfa = match row.cfa() {
-                                    gimli::CfaRule::RegisterAndOffset { register, offset } => {
-                                        cur[register.0 as usize].map(|v| (v as i64 + offset) as u64)
-                                    }
-                                    gimli::CfaRule::Expression(e) => self.eval(m, e, &cur, None),
-                                };
-                                if let Some(cfa) = cfa {
-                                    next[7] = Some(cfa);
-                                    let mut ra_set = false;
-                                    for (r, rule) in row.registers() {
-                                        let idx = r.0 as usize;
-                                        if idx > 16 {
-                                            continue;
-                                        }
-                                        let v = match rule {
-                                            gimli::RegisterRule::Undefined => None,
-                                            gimli::RegisterRule::SameValue => cur[idx],
-                                            gimli::RegisterRule::Offset(o) => self.read_u64((cfa as i64 + o) as u64),
-                                            gimli::RegisterRule::ValOffset(o) => Some((cfa as i64 + o) as u64),
-                                            gimli::RegisterRule::Register(r2) => cur.get(r2.0 as usize).copied().flatten(),
-                                            gimli::RegisterRule::Expression(e) => {
-                                                self.eval(m, e, &cur, Some(cfa)).and_then(|a| self.read_u64(a))
-                                            }
-                                            gimli::RegisterRule::ValExpression(e) => self.eval(m, e, &cur, Some(cfa)),
-                                            gimli::RegisterRule::Constant(c) => Some(*c),
-                                            _ => None,
-                                        };
-                                        if idx == 16 {
-                                            ra_set = true;
-                                        }
-                                        next[idx] = v;
-                                    }
-                                    if !ra_set {
-                                        next[16] = self.read_u64(cfa - 8);
-                                    }
-                                    ok = true;
+                        if let Ok(fde) = eh.fde_from_offset(
+                            &bases,
+                            gimli::EhFrameOffset(list[i - 1].2),
+                            EhFrame::cie_from_offset,
+                        ) && let Ok(row) =
+                            fde.unwind_info_for_address(&eh, &bases, &mut ctx, rel)
+                        {
+                            let cfa = match row.cfa() {
+                                gimli::CfaRule::RegisterAndOffset { register, offset } => {
+                                    cur[register.0 as usize].map(|v| (v as i64 + offset) as u64)
                                 }
+                                gimli::CfaRule::Expression(e) => self.eval(m, e, &cur, None),
+                            };
+                            if let Some(cfa) = cfa {
+                                next[7] = Some(cfa);
+                                let mut ra_set = false;
+                                for (r, rule) in row.registers() {
+                                    let idx = r.0 as usize;
+                                    if idx > 16 {
+                                        continue;
+                                    }
+                                    let v = match rule {
+                                        gimli::RegisterRule::Undefined => None,
+                                        gimli::RegisterRule::SameValue => cur[idx],
+                                        gimli::RegisterRule::Offset(o) => {
+                                            self.read_u64((cfa as i64 + o) as u64)
+                                        }
+                                        gimli::RegisterRule::ValOffset(o) => {
+                                            Some((cfa as i64 + o) as u64)
+                                        }
+                                        gimli::RegisterRule::Register(r2) => {
+                                            cur.get(r2.0 as usize).copied().flatten()
+                                        }
+                                        gimli::RegisterRule::Expression(e) => self
+                                            .eval(m, e, &cur, Some(cfa))
+                                            .and_then(|a| self.read_u64(a)),
+                                        gimli::RegisterRule::ValExpression(e) => {
+                                            self.eval(m, e, &cur, Some(cfa))
+                                        }
+                                        gimli::RegisterRule::Constant(c) => Some(*c),
+                                        _ => None,
+                                    };
+                                    if idx == 16 {
+                                        ra_set = true;
+                                    }
+                                    next[idx] = v;
+                                }
+                                if !ra_set {
+                                    next[16] = self.read_u64(cfa - 8);
+                                }
+                                ok = true;
                             }
                         }
                     }
@@ -449,10 +543,10 @@ impl<'a> Space<'a> {
             None => return false,
         };
         let m = &self.modules[mi];
-        if let Some((n, _)) = m.symbol(addr) {
-            if BLOCKING.contains(&n.as_str()) {
-                return true;
-            }
+        if let Some((n, _)) = m.symbol(addr)
+            && BLOCKING.contains(&n.as_str())
+        {
+            return true;
         }
         let (s, e) = match m.function_range(addr) {
             Some(r) => r,
@@ -484,11 +578,11 @@ impl<'a> Space<'a> {
             } else if code[i] == 0xff && i + 6 <= code.len() && code[i + 1] == 0x15 {
                 let disp = i32::from_le_bytes(code[i + 2..i + 6].try_into().unwrap()) as i64;
                 let got = (s as i64 + i as i64 + 6 + disp) as u64;
-                if let Some(name) = m.got_names.get(&got) {
-                    if BLOCKING.contains(&name.as_str()) {
-                        found = true;
-                        break;
-                    }
+                if let Some(name) = m.got_names.get(&got)
+                    && BLOCKING.contains(&name.as_str())
+                {
+                    found = true;
+                    break;
                 }
             }
             i += 1;
@@ -497,7 +591,9 @@ impl<'a> Space<'a> {
             callees.sort();
             callees.dedup();
             for c in callees.into_iter().take(64) {
-                if m.function_range(c).map(|r| r.0 == c).unwrap_or(false) && self.reaches_blocking(c, depth - 1) {
+                if m.function_range(c).map(|r| r.0 == c).unwrap_or(false)
+                    && self.reaches_blocking(c, depth - 1)
+                {
                     found = true;
                     break;
                 }

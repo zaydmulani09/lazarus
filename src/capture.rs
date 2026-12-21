@@ -9,7 +9,10 @@ fn read(p: &str) -> String {
 }
 
 fn status_field(status: &str, key: &str) -> Option<String> {
-    status.lines().find(|l| l.starts_with(key)).map(|l| l[key.len()..].trim().to_string())
+    status
+        .lines()
+        .find(|l| l.starts_with(key))
+        .map(|l| l[key.len()..].trim().to_string())
 }
 
 fn hex(s: &str) -> u64 {
@@ -27,7 +30,13 @@ pub fn parse_maps(pid: i32) -> Vec<Mapping> {
             it.next();
             it.next();
             let rest: Vec<&str> = it.collect();
-            Some(Mapping { start: hex(a), end: hex(b), perms, offset, path: rest.join(" ") })
+            Some(Mapping {
+                start: hex(a),
+                end: hex(b),
+                perms,
+                offset,
+                path: rest.join(" "),
+            })
         })
         .collect()
 }
@@ -52,12 +61,21 @@ fn decode_v6(h: &str) -> String {
         let w = u32::from_str_radix(&ip[i * 8..i * 8 + 8], 16).unwrap_or(0);
         b[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
     }
-    format!("[{}]:{}", Ipv6Addr::from(b), u16::from_str_radix(port, 16).unwrap_or(0))
+    format!(
+        "[{}]:{}",
+        Ipv6Addr::from(b),
+        u16::from_str_radix(port, 16).unwrap_or(0)
+    )
 }
 
 fn net_table(pid: i32) -> HashMap<u64, (String, NetEntry)> {
     let mut m = HashMap::new();
-    for (file, v6) in [("tcp", false), ("tcp6", true), ("udp", false), ("udp6", true)] {
+    for (file, v6) in [
+        ("tcp", false),
+        ("tcp6", true),
+        ("udp", false),
+        ("udp6", true),
+    ] {
         for l in read(&format!("/proc/{pid}/net/{file}")).lines().skip(1) {
             let f: Vec<&str> = l.split_whitespace().collect();
             if f.len() < 10 {
@@ -65,7 +83,17 @@ fn net_table(pid: i32) -> HashMap<u64, (String, NetEntry)> {
             }
             let ino: u64 = f[9].parse().unwrap_or(0);
             let dec = if v6 { decode_v6 } else { decode_v4 };
-            m.insert(ino, (file.to_string(), NetEntry { local: dec(f[1]), peer: dec(f[2]), state: u32::from_str_radix(f[3], 16).unwrap_or(0) }));
+            m.insert(
+                ino,
+                (
+                    file.to_string(),
+                    NetEntry {
+                        local: dec(f[1]),
+                        peer: dec(f[2]),
+                        state: u32::from_str_radix(f[3], 16).unwrap_or(0),
+                    },
+                ),
+            );
         }
     }
     for l in read(&format!("/proc/{pid}/net/unix")).lines().skip(1) {
@@ -77,7 +105,17 @@ fn net_table(pid: i32) -> HashMap<u64, (String, NetEntry)> {
         let path = f.get(7).map(|p| p.to_string()).unwrap_or_default();
         let listening = hex(f[3]) & 0x10000 != 0;
         let ty = hex(f[4]) as u32;
-        m.insert(ino, ("unix".into(), NetEntry { local: path, peer: String::new(), state: if listening { 10 } else { ty << 8 } }));
+        m.insert(
+            ino,
+            (
+                "unix".into(),
+                NetEntry {
+                    local: path,
+                    peer: String::new(),
+                    state: if listening { 10 } else { ty << 8 },
+                },
+            ),
+        );
     }
     m
 }
@@ -92,7 +130,15 @@ fn getopt(fd: i32, level: i32, name: i32) -> i32 {
 fn backlog(fd: i32) -> i32 {
     let mut info = [0u8; 256];
     let mut len: libc::socklen_t = 256;
-    let rc = unsafe { libc::getsockopt(fd, libc::IPPROTO_TCP, libc::TCP_INFO, info.as_mut_ptr() as *mut _, &mut len) };
+    let rc = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::IPPROTO_TCP,
+            libc::TCP_INFO,
+            info.as_mut_ptr() as *mut _,
+            &mut len,
+        )
+    };
     if rc < 0 || len < 32 {
         return 0;
     }
@@ -117,10 +163,26 @@ fn unix_peer(ino: u64) -> u64 {
         req[32..40].copy_from_slice(&u64::MAX.to_le_bytes());
         let mut sa: libc::sockaddr_nl = std::mem::zeroed();
         sa.nl_family = libc::AF_NETLINK as u16;
-        libc::sendto(s, req.as_ptr() as *const _, req.len(), 0, &sa as *const _ as *const libc::sockaddr, std::mem::size_of::<libc::sockaddr_nl>() as u32);
+        libc::sendto(
+            s,
+            req.as_ptr() as *const _,
+            req.len(),
+            0,
+            &sa as *const _ as *const libc::sockaddr,
+            std::mem::size_of::<libc::sockaddr_nl>() as u32,
+        );
         let mut buf = [0u8; 8192];
-        let tv = libc::timeval { tv_sec: 1, tv_usec: 0 };
-        libc::setsockopt(s, libc::SOL_SOCKET, libc::SO_RCVTIMEO, &tv as *const _ as *const _, std::mem::size_of::<libc::timeval>() as u32);
+        let tv = libc::timeval {
+            tv_sec: 1,
+            tv_usec: 0,
+        };
+        libc::setsockopt(
+            s,
+            libc::SOL_SOCKET,
+            libc::SO_RCVTIMEO,
+            &tv as *const _ as *const _,
+            std::mem::size_of::<libc::timeval>() as u32,
+        );
         let n = libc::recv(s, buf.as_mut_ptr() as *mut _, buf.len(), 0);
         libc::close(s);
         if n < 16 + 16 {
@@ -159,40 +221,44 @@ fn steal(pfd: i32, fd: i32) -> i32 {
 }
 
 pub fn parse_fdinfo(n: i32, target: &str, info: &str) -> Fd {
-        let mut f = Fd { fd: n, target: target.to_string(), ..Default::default() };
-        for l in info.lines() {
-            if let Some(v) = l.strip_prefix("pos:") {
-                f.pos = v.trim().parse().unwrap_or(0);
-            } else if let Some(v) = l.strip_prefix("flags:") {
-                f.flags = u32::from_str_radix(v.trim(), 8).unwrap_or(0);
-            } else if let Some(v) = l.strip_prefix("eventfd-count:") {
-                f.count = hex(v);
-            } else if let Some(v) = l.strip_prefix("eventfd-semaphore:") {
-                f.semaphore = v.trim() == "1";
-            } else if let Some(v) = l.strip_prefix("clockid:") {
-                f.clockid = v.trim().parse().unwrap_or(0);
-            } else if let Some(v) = l.strip_prefix("sigmask:") {
-                f.sigmask = hex(v);
-            } else if let Some(v) = l.strip_prefix("it_value:") {
-                f.value_ns = parse_ts(v);
-            } else if let Some(v) = l.strip_prefix("it_interval:") {
-                f.interval_ns = parse_ts(v);
-            } else if l.starts_with("tfd:") {
-                let parts: Vec<&str> = l.split_whitespace().collect();
-                let mut t = EpollTarget::default();
-                let mut i = 0;
-                while i + 1 < parts.len() {
-                    match parts[i] {
-                        "tfd:" => t.tfd = parts[i + 1].parse().unwrap_or(-1),
-                        "events:" => t.events = hex(parts[i + 1]) as u32,
-                        "data:" => t.data = hex(parts[i + 1]),
-                        _ => {}
-                    }
-                    i += 1;
+    let mut f = Fd {
+        fd: n,
+        target: target.to_string(),
+        ..Default::default()
+    };
+    for l in info.lines() {
+        if let Some(v) = l.strip_prefix("pos:") {
+            f.pos = v.trim().parse().unwrap_or(0);
+        } else if let Some(v) = l.strip_prefix("flags:") {
+            f.flags = u32::from_str_radix(v.trim(), 8).unwrap_or(0);
+        } else if let Some(v) = l.strip_prefix("eventfd-count:") {
+            f.count = hex(v);
+        } else if let Some(v) = l.strip_prefix("eventfd-semaphore:") {
+            f.semaphore = v.trim() == "1";
+        } else if let Some(v) = l.strip_prefix("clockid:") {
+            f.clockid = v.trim().parse().unwrap_or(0);
+        } else if let Some(v) = l.strip_prefix("sigmask:") {
+            f.sigmask = hex(v);
+        } else if let Some(v) = l.strip_prefix("it_value:") {
+            f.value_ns = parse_ts(v);
+        } else if let Some(v) = l.strip_prefix("it_interval:") {
+            f.interval_ns = parse_ts(v);
+        } else if l.starts_with("tfd:") {
+            let parts: Vec<&str> = l.split_whitespace().collect();
+            let mut t = EpollTarget::default();
+            let mut i = 0;
+            while i + 1 < parts.len() {
+                match parts[i] {
+                    "tfd:" => t.tfd = parts[i + 1].parse().unwrap_or(-1),
+                    "events:" => t.events = hex(parts[i + 1]) as u32,
+                    "data:" => t.data = hex(parts[i + 1]),
+                    _ => {}
                 }
-                f.epoll.push(t);
+                i += 1;
             }
+            f.epoll.push(t);
         }
+    }
     f.cloexec = f.flags & libc::O_CLOEXEC as u32 != 0;
     f
 }
@@ -217,10 +283,16 @@ pub fn systemd_fds(text: &str) -> Vec<Fd> {
         };
         let info: Vec<&str> = lines.collect();
         let mut f = parse_fdinfo(n, target, &info.join("\n"));
-        if let Some(ino) = target.strip_prefix("socket:[").and_then(|s| s.strip_suffix(']')) {
+        if let Some(ino) = target
+            .strip_prefix("socket:[")
+            .and_then(|s| s.strip_suffix(']'))
+        {
             f.inode = ino.parse().unwrap_or(0);
             f.kind = "socket".into();
-        } else if let Some(ino) = target.strip_prefix("pipe:[").and_then(|s| s.strip_suffix(']')) {
+        } else if let Some(ino) = target
+            .strip_prefix("pipe:[")
+            .and_then(|s| s.strip_suffix(']'))
+        {
             f.kind = "pipe".into();
             f.inode = ino.parse().unwrap_or(0);
         } else if target == "anon_inode:[eventpoll]" {
@@ -249,8 +321,12 @@ pub fn fds(pid: i32, keep: bool) -> Result<Vec<Fd>> {
     let net = net_table(pid);
     let pfd = pidfd(pid);
     let mut out = vec![];
-    let dir = std::fs::read_dir(format!("/proc/{pid}/fd")).with_context(|| format!("read /proc/{pid}/fd"))?;
-    let mut nums: Vec<i32> = dir.flatten().filter_map(|e| e.file_name().to_string_lossy().parse().ok()).collect();
+    let dir = std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .with_context(|| format!("read /proc/{pid}/fd"))?;
+    let mut nums: Vec<i32> = dir
+        .flatten()
+        .filter_map(|e| e.file_name().to_string_lossy().parse().ok())
+        .collect();
     nums.sort();
     for n in nums {
         let target = match std::fs::read_link(format!("/proc/{pid}/fd/{n}")) {
@@ -259,7 +335,10 @@ pub fn fds(pid: i32, keep: bool) -> Result<Vec<Fd>> {
         };
         let info = read(&format!("/proc/{pid}/fdinfo/{n}"));
         let mut f = parse_fdinfo(n, &target, &info);
-        if let Some(ino) = target.strip_prefix("socket:[").and_then(|s| s.strip_suffix(']')) {
+        if let Some(ino) = target
+            .strip_prefix("socket:[")
+            .and_then(|s| s.strip_suffix(']'))
+        {
             let ino: u64 = ino.parse().unwrap_or(0);
             f.inode = ino;
             let sfd = steal(pfd, n);
@@ -289,9 +368,17 @@ pub fn fds(pid: i32, keep: bool) -> Result<Vec<Fd>> {
                 Some((proto, e)) if proto.starts_with("tcp") => {
                     f.local = e.local.clone();
                     f.peer = e.peer.clone();
-                    f.kind = if e.state == 10 { "tcp-listen".into() } else { "tcp".into() };
+                    f.kind = if e.state == 10 {
+                        "tcp-listen".into()
+                    } else {
+                        "tcp".into()
+                    };
                     if f.family == 0 {
-                        f.family = if proto == "tcp6" { libc::AF_INET6 } else { libc::AF_INET };
+                        f.family = if proto == "tcp6" {
+                            libc::AF_INET6
+                        } else {
+                            libc::AF_INET
+                        };
                     }
                 }
                 Some((proto, e)) if proto.starts_with("udp") => {
@@ -316,7 +403,10 @@ pub fn fds(pid: i32, keep: bool) -> Result<Vec<Fd>> {
                 }
                 None => f.kind = "socket".into(),
             }
-        } else if let Some(ino) = target.strip_prefix("pipe:[").and_then(|s| s.strip_suffix(']')) {
+        } else if let Some(ino) = target
+            .strip_prefix("pipe:[")
+            .and_then(|s| s.strip_suffix(']'))
+        {
             f.kind = "pipe".into();
             f.inode = ino.parse().unwrap_or(0);
         } else if target == "anon_inode:[eventpoll]" {
@@ -349,8 +439,17 @@ pub fn fds(pid: i32, keep: bool) -> Result<Vec<Fd>> {
 }
 
 fn parse_ts(v: &str) -> u64 {
-    let nums: Vec<u64> = v.trim().trim_matches(|c| c == '(' || c == ')').split(',').filter_map(|x| x.trim().parse().ok()).collect();
-    if nums.len() == 2 { nums[0] * 1_000_000_000 + nums[1] } else { 0 }
+    let nums: Vec<u64> = v
+        .trim()
+        .trim_matches(|c| c == '(' || c == ')')
+        .split(',')
+        .filter_map(|x| x.trim().parse().ok())
+        .collect();
+    if nums.len() == 2 {
+        nums[0] * 1_000_000_000 + nums[1]
+    } else {
+        0
+    }
 }
 
 pub fn basic(pid: i32) -> Result<Manifest> {
@@ -358,14 +457,32 @@ pub fn basic(pid: i32) -> Result<Manifest> {
     if status.is_empty() {
         bail!("no such process {pid}");
     }
-    let mut m = Manifest { version: 1, pid, ..Default::default() };
-    m.exe = std::fs::read_link(format!("/proc/{pid}/exe")).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    m.cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    m.umask = status_field(&status, "Umask:").map(|v| u32::from_str_radix(&v, 8).unwrap_or(0o22)).unwrap_or(0o22);
-    m.uid = status_field(&status, "Uid:").and_then(|v| v.split_whitespace().next().and_then(|x| x.parse().ok())).unwrap_or(0);
-    m.gid = status_field(&status, "Gid:").and_then(|v| v.split_whitespace().next().and_then(|x| x.parse().ok())).unwrap_or(0);
-    m.sigign = status_field(&status, "SigIgn:").map(|v| hex(&v)).unwrap_or(0);
-    m.sigcgt = status_field(&status, "SigCgt:").map(|v| hex(&v)).unwrap_or(0);
+    let mut m = Manifest {
+        version: 1,
+        pid,
+        ..Default::default()
+    };
+    m.exe = std::fs::read_link(format!("/proc/{pid}/exe"))
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    m.cwd = std::fs::read_link(format!("/proc/{pid}/cwd"))
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    m.umask = status_field(&status, "Umask:")
+        .map(|v| u32::from_str_radix(&v, 8).unwrap_or(0o22))
+        .unwrap_or(0o22);
+    m.uid = status_field(&status, "Uid:")
+        .and_then(|v| v.split_whitespace().next().and_then(|x| x.parse().ok()))
+        .unwrap_or(0);
+    m.gid = status_field(&status, "Gid:")
+        .and_then(|v| v.split_whitespace().next().and_then(|x| x.parse().ok()))
+        .unwrap_or(0);
+    m.sigign = status_field(&status, "SigIgn:")
+        .map(|v| hex(&v))
+        .unwrap_or(0);
+    m.sigcgt = status_field(&status, "SigCgt:")
+        .map(|v| hex(&v))
+        .unwrap_or(0);
     m.maps = parse_maps(pid);
     if let Some(h) = m.maps.iter().find(|x| x.path == "[heap]") {
         m.brk = h.end;
@@ -381,9 +498,16 @@ pub fn basic(pid: i32) -> Result<Manifest> {
         m.brk = m.start_brk;
     }
     for r in 0..16 {
-        let mut lim = libc::rlimit64 { rlim_cur: 0, rlim_max: 0 };
+        let mut lim = libc::rlimit64 {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
         if unsafe { libc::prlimit64(pid, r as _, std::ptr::null(), &mut lim) } == 0 {
-            m.rlimits.push(Rlimit { resource: r, soft: lim.rlim_cur, hard: lim.rlim_max });
+            m.rlimits.push(Rlimit {
+                resource: r,
+                soft: lim.rlim_cur,
+                hard: lim.rlim_max,
+            });
         }
     }
     let mut tids: Vec<i32> = std::fs::read_dir(format!("/proc/{pid}/task"))?
@@ -395,7 +519,9 @@ pub fn basic(pid: i32) -> Result<Manifest> {
         let ts = read(&format!("/proc/{pid}/task/{t}/status"));
         m.threads.push(ThreadInfo {
             tid: t,
-            comm: read(&format!("/proc/{pid}/task/{t}/comm")).trim().to_string(),
+            comm: read(&format!("/proc/{pid}/task/{t}/comm"))
+                .trim()
+                .to_string(),
             sigblk: status_field(&ts, "SigBlk:").map(|v| hex(&v)).unwrap_or(0),
             ..Default::default()
         });
@@ -405,13 +531,16 @@ pub fn basic(pid: i32) -> Result<Manifest> {
 
 pub fn gadget(pid: i32) -> Result<u64> {
     let maps = parse_maps(pid);
-    let order = maps.iter().filter(|m| m.path == "[vdso]").chain(maps.iter().filter(|m| m.perms.contains('x') && m.path.contains("libc")));
+    let order = maps.iter().filter(|m| m.path == "[vdso]").chain(
+        maps.iter()
+            .filter(|m| m.perms.contains('x') && m.path.contains("libc")),
+    );
     for m in order {
         let len = (m.end - m.start).min(4 << 20) as usize;
-        if let Ok(buf) = ptrace::mem_read(pid, m.start, len) {
-            if let Some(p) = buf.windows(2).position(|w| w == [0x0f, 0x05]) {
-                return Ok(m.start + p as u64);
-            }
+        if let Ok(buf) = ptrace::mem_read(pid, m.start, len)
+            && let Some(p) = buf.windows(2).position(|w| w == [0x0f, 0x05])
+        {
+            return Ok(m.start + p as u64);
         }
     }
     bail!("no syscall instruction found in pid {pid}")
@@ -472,7 +601,13 @@ impl Frozen {
                         let b = ptrace::mem_read(self.pid, scratch, 32)?;
                         let q = |o: usize| u64::from_le_bytes(b[o..o + 8].try_into().unwrap());
                         if q(0) != 0 {
-                            m.sigactions.push(SigAction { sig, handler: q(0), flags: q(8), restorer: q(16), mask: q(24) });
+                            m.sigactions.push(SigAction {
+                                sig,
+                                handler: q(0),
+                                flags: q(8),
+                                restorer: q(16),
+                                mask: q(24),
+                            });
                         }
                     }
                 }
