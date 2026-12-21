@@ -111,7 +111,9 @@ pub fn run(o: &HandlerOpts) -> Result<()> {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| "/".into());
         let path = format!("{cwd}/core");
-        let owner = capture::basic(pid).map(|m| (m.uid, m.gid)).unwrap_or((0, 0));
+        let owner = capture::basic(pid)
+            .map(|m| (m.uid, m.gid))
+            .unwrap_or((0, 0));
         let _ = copy_stdin(&path, limit);
         let _ = std::os::unix::fs::chown(&path, Some(owner.0), Some(owner.1));
         return Ok(());

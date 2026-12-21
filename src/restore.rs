@@ -391,6 +391,13 @@ pub fn restore(opts: &Opts) -> Result<i32> {
         }
     };
     let mut notes: Vec<String> = vec![];
+    let lost = plan::lost_threads(&core);
+    if !lost.is_empty() {
+        bail!(
+            "the core is missing thread state, so the threads would crash on resume:\n  {}\nthe dumper could not read part of that mapping. gdb's gcore stops copying a mapping at its first unreadable page, and glibc 2.42+ on Linux 6.13+ puts MADV_GUARD_INSTALL guard pages inside thread stacks. dump the process with `lazarus dump <pid>` instead",
+            lost.join("\n  ")
+        );
+    }
     let space = Space::new(&core);
     let vmas = plan::vmas(&core, &space, man.as_ref());
     let layout = plan::layout(&core, &space, man.as_ref(), &vmas);

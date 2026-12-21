@@ -157,7 +157,8 @@ impl Manifest {
             .mode(0o600)
             .open(path)
             .with_context(|| format!("write {path}"))?;
-        f.write_all(s.as_bytes()).with_context(|| format!("write {path}"))
+        f.write_all(s.as_bytes())
+            .with_context(|| format!("write {path}"))
     }
 
     pub fn mapping_at(&self, addr: u64) -> Option<&Mapping> {

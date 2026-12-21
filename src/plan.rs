@@ -1,4 +1,4 @@
-use crate::core::{Core, PF_R, PF_W, PF_X, reg};
+use crate::core::{Core, PF_R, PF_W, PF_X, Segment, reg};
 use crate::manifest::Manifest;
 use crate::modules::Space;
 use anyhow::{Result, bail};
@@ -574,4 +574,36 @@ pub fn backtrace(space: &Space, regs: &[u64; 27]) -> Vec<String> {
             format!("#{i:<2} {:#014x} {}{sig}", f.pc, space.symbolize(f.pc))
         })
         .collect()
+}
+
+pub fn lost_threads(core: &Core) -> Vec<String> {
+    let mut out = vec![];
+    for t in &core.threads {
+        let fs = t.regs[reg::FS_BASE];
+        if fs == 0 {
+            continue;
+        }
+        let tcb = match core.read_u64(fs) {
+            Some(v) => v,
+            None => continue,
+        };
+        if tcb == fs {
+            continue;
+        }
+        let seg = core
+            .segments
+            .iter()
+            .find(|s| fs >= s.vaddr && fs < s.vaddr + s.memsz);
+        let zero = |s: &Segment| core.seg_data(s).iter().all(|b| *b == 0);
+        let what = match seg {
+            Some(s) if zero(s) => format!(
+                "the whole mapping {:#x}-{:#x} that holds its stack and TLS is zero in the core",
+                s.vaddr,
+                s.vaddr + s.memsz
+            ),
+            _ => format!("its TLS block at {fs:#x} does not point to itself"),
+        };
+        out.push(format!("thread {}: {what}", t.tid));
+    }
+    out
 }

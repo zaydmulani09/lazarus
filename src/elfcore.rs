@@ -251,7 +251,12 @@ pub fn write_core(fz: &Frozen, m: &Manifest, path: &str) -> Result<DumpStats> {
     eh[56..58].copy_from_slice(&(phnum as u16).to_le_bytes());
     let mut f = {
         use std::os::unix::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(path)
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
     }
     .with_context(|| format!("create {path}"))?;
     f.write_all(&eh)?;
@@ -265,9 +270,16 @@ pub fn write_core(fz: &Frozen, m: &Manifest, path: &str) -> Result<DumpStats> {
         let mut done = 0u64;
         while done < s.dump {
             let n = (s.dump - done).min(chunk as u64) as usize;
-            let got = mem.read_at(&mut buf[..n], s.start + done).unwrap_or(0);
-            if got < n {
-                buf[got..n].fill(0);
+            let mut got = 0;
+            while got < n {
+                match mem.read_at(&mut buf[got..n], s.start + done + got as u64) {
+                    Ok(k) if k > 0 => got += k,
+                    _ => {
+                        let e = (got + 4096).min(n);
+                        buf[got..e].fill(0);
+                        got = e;
+                    }
+                }
             }
             let mut p = 0;
             while p < n {

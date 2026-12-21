@@ -24,7 +24,11 @@ echo "== VmFlags per mapping"
 awk '/^[0-9a-f]+-[0-9a-f]+ /{m=$1" "$6} /^VmFlags/{print m": "$0}' /proc/$pid/smaps
 echo "== coredump_filter"
 cat /proc/$pid/coredump_filter
-gcore -o "$work/core" $pid >/dev/null 2>&1
+echo "== glibc tunables"
+/lib64/ld-linux-x86-64.so.2 --list-tunables | grep -i -E "guard|stack"
+echo "== gcore stderr"
+gcore -o "$work/core" $pid 2>&1 >/dev/null | head -20
+"$lz" dump $pid -o "$work/lzcore"
 echo "== core program headers"
 readelf -lW "$work/core.$pid" | sed -n '/Program Headers/,/Section to Segment/p'
 echo "== core notes"
@@ -49,6 +53,14 @@ else
 fi
 echo "== dmesg"
 dmesg | tail -20
+kill -9 $pid 2>/dev/null
+wait $pid 2>/dev/null
+sleep 0.3
+echo "== restore from lazarus dump"
+"$lz" "$work/lzcore" --fd "3=listen:127.0.0.1:$port" --fd 4=epoll:3
+sleep 1
+grep -E "State|Threads" /proc/$pid/status 2>/dev/null || echo "restored pid $pid is gone"
+printf 'GET name\nPID\n' | timeout 2 nc -q1 127.0.0.1 $port
 kill -9 $pid 2>/dev/null
 rm -rf "$work"
 true

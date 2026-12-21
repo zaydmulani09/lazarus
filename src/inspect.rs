@@ -36,6 +36,9 @@ pub fn inspect(path: &str, mode: plan::Mode) -> Result<()> {
         dumped as f64 / 1048576.0,
         core.files.len()
     );
+    for l in plan::lost_threads(&core) {
+        println!("lost:     {l}");
+    }
     if !core.threads.iter().any(|t| t.tid == core.pid()) {
         println!(
             "warning:  no thread with tid {} in the core: the main thread exited before the dump",
