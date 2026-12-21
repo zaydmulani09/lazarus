@@ -14,6 +14,8 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/socket.h>
+#include <sys/timerfd.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #define NBUCKETS 4096
@@ -37,6 +39,9 @@ static struct entry *table[NBUCKETS];
 static long counter;
 static long nkeys;
 static volatile long ticks;
+static long timer_fires;
+static int tfd = -1;
+static int ufd = -1;
 static pthread_mutex_t tick_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t tick_cond = PTHREAD_COND_INITIALIZER;
 static struct conn *conns[MAXCONN];
@@ -132,6 +137,11 @@ static void cmd_ticks(struct conn *c, char *arg) {
     reply(c, "%ld", t);
 }
 
+static void cmd_timers(struct conn *c, char *arg) {
+    (void)arg;
+    reply(c, "%ld", timer_fires);
+}
+
 static void cmd_pid(struct conn *c, char *arg) {
     (void)arg;
     reply(c, "%d", getpid());
@@ -167,7 +177,7 @@ struct cmd {
 
 static struct cmd cmds[] = {
     {"SET", cmd_set}, {"GET", cmd_get}, {"INCR", cmd_incr}, {"FILL", cmd_fill},
-    {"DIGEST", cmd_digest}, {"TICKS", cmd_ticks}, {"PID", cmd_pid}, {"LOG", cmd_log},
+    {"DIGEST", cmd_digest}, {"TICKS", cmd_ticks}, {"TIMERS", cmd_timers}, {"PID", cmd_pid}, {"LOG", cmd_log},
     {"CRASH", cmd_crash}, {"ABORT", cmd_abort}, {NULL, NULL},
 };
 
@@ -237,7 +247,7 @@ static void *ticker(void *arg) {
     return NULL;
 }
 
-static void event_loop(int lfd) {
+__attribute__((noinline)) static void event_loop(int lfd) {
     struct epoll_event evs[64];
     for (;;) {
         int n = epoll_wait(epfd, evs, 64, -1);
@@ -249,6 +259,11 @@ static void event_loop(int lfd) {
         for (int i = 0; i < n; i++) {
             int fd = evs[i].data.fd;
             if (fd == lfd) on_accept(lfd);
+            else if (fd == ufd) on_accept(ufd);
+            else if (fd == tfd) {
+                uint64_t n;
+                if (read(tfd, &n, sizeof(n)) == sizeof(n)) timer_fires += n;
+            }
             else if (fd < MAXCONN && conns[fd]) on_readable(conns[fd]);
         }
     }
@@ -257,10 +272,14 @@ static void event_loop(int lfd) {
 int main(int argc, char **argv) {
     int port = 22100, threads = 0;
     const char *logpath = NULL;
+    const char *unixpath = NULL;
+    int timer = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--port") && i + 1 < argc) port = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--threads") && i + 1 < argc) threads = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--log") && i + 1 < argc) logpath = argv[++i];
+        else if (!strcmp(argv[i], "--unix") && i + 1 < argc) unixpath = argv[++i];
+        else if (!strcmp(argv[i], "--timer")) timer = 1;
     }
     signal(SIGPIPE, SIG_IGN);
     if (logpath) logf = fopen(logpath, "a");
@@ -274,6 +293,23 @@ int main(int argc, char **argv) {
     epfd = epoll_create1(EPOLL_CLOEXEC);
     struct epoll_event ev = {.events = EPOLLIN, .data.fd = lfd};
     epoll_ctl(epfd, EPOLL_CTL_ADD, lfd, &ev);
+    if (unixpath) {
+        ufd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        struct sockaddr_un su = {.sun_family = AF_UNIX};
+        snprintf(su.sun_path, sizeof(su.sun_path), "%s", unixpath);
+        unlink(unixpath);
+        if (bind(ufd, (struct sockaddr *)&su, sizeof(su)) < 0) { perror("bind unix"); return 1; }
+        listen(ufd, 64);
+        struct epoll_event uev = {.events = EPOLLIN, .data.fd = ufd};
+        epoll_ctl(epfd, EPOLL_CTL_ADD, ufd, &uev);
+    }
+    if (timer) {
+        tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+        struct itimerspec its = {.it_interval = {0, 20000000}, .it_value = {0, 20000000}};
+        timerfd_settime(tfd, 0, &its, NULL);
+        struct epoll_event tev = {.events = EPOLLIN, .data.fd = tfd};
+        epoll_ctl(epfd, EPOLL_CTL_ADD, tfd, &tev);
+    }
     for (int i = 0; i < threads; i++) {
         pthread_t t;
         pthread_create(&t, NULL, ticker, NULL);

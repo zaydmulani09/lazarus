@@ -25,7 +25,7 @@ jobs:
       - name: Integration tests
         run: |
           for i in 1 2 3; do
-            sudo -E env "PATH=$PATH" LAZARUS_TEST_CORE_PATTERN=1 cargo test --release -- --test-threads=1
+            sudo -E env "PATH=$PATH" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" LAZARUS_TEST_CORE_PATTERN=1 cargo test --release -- --test-threads=1
           done
 
   systemd-coredump:
@@ -45,4 +45,4 @@ jobs:
       - name: Build
         run: cargo build --release
       - name: Restore a core collected by systemd-coredump
-        run: sudo -E env "PATH=$PATH" bash scripts/systemd-coredump.sh
+        run: sudo -E env "PATH=$PATH" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" bash scripts/systemd-coredump.sh
