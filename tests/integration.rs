@@ -214,19 +214,37 @@ fn gcore_roundtrip_same_pid() {
     );
     let before = talk(port, &["DIGEST"])[0].clone();
     let core = dir.join("gcore");
-    let st = Command::new("gcore")
+    let g = Command::new("gcore")
         .arg("-o")
         .arg(&core)
         .arg(pid.to_string())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
+        .output()
         .unwrap();
-    assert!(st.success());
+    assert!(g.status.success());
+    let gerr = String::from_utf8_lossy(&g.stderr);
+    let lossy = gerr
+        .lines()
+        .any(|l| l.contains("Memory read failed") && !l.contains("0xffffffffff600000"));
+    let mut core = format!("{}.{pid}", core.display());
+    if lossy {
+        eprintln!("gcore could not copy all memory:\n{gerr}");
+        let refused = Command::new(LAZARUS)
+            .args([&core, "--fd", &format!("3=listen:127.0.0.1:{port}")])
+            .current_dir(&*dir)
+            .output()
+            .unwrap();
+        let msg = String::from_utf8_lossy(&refused.stderr).to_string();
+        assert!(!refused.status.success(), "{msg}");
+        assert!(msg.contains("missing thread state"), "{msg}");
+        assert!(talk(port, &["PID"])[0] == pid.to_string());
+        let dumped = dir.join("lzcore").display().to_string();
+        lazarus(&["dump", &pid.to_string(), "-o", &dumped], &dir);
+        core = dumped;
+    }
     srv.kill().unwrap();
     srv.wait().unwrap();
     wait_port(port, false);
-    let core = format!("{}.{pid}", core.display());
     let out = lazarus(
         &[
             &core,
