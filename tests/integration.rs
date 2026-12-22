@@ -636,18 +636,35 @@ fn systemd_coredump_fd_list() {
     let _guard = Guard(pid);
     talk(port, &["SET k from-journal"]);
     let mut text = String::new();
-    let mut fds: Vec<i32> = std::fs::read_dir(format!("/proc/{pid}/fd"))
-        .unwrap()
-        .flatten()
-        .filter_map(|e| e.file_name().to_string_lossy().parse().ok())
-        .collect();
-    fds.sort();
-    for (i, fd) in fds.iter().enumerate() {
-        let link = std::fs::read_link(format!("/proc/{pid}/fd/{fd}")).unwrap();
-        let info = std::fs::read_to_string(format!("/proc/{pid}/fdinfo/{fd}")).unwrap();
+    let list = || {
+        let mut v: Vec<i32> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+            .unwrap()
+            .flatten()
+            .filter_map(|e| e.file_name().to_string_lossy().parse().ok())
+            .collect();
+        v.sort();
+        v
+    };
+    let t = Instant::now();
+    let mut fds = list();
+    loop {
+        std::thread::sleep(Duration::from_millis(100));
+        let next = list();
+        if next == fds || t.elapsed() > Duration::from_secs(3) {
+            break;
+        }
+        fds = next;
+    }
+    for fd in fds.iter() {
+        let Ok(link) = std::fs::read_link(format!("/proc/{pid}/fd/{fd}")) else {
+            continue;
+        };
+        let Ok(info) = std::fs::read_to_string(format!("/proc/{pid}/fdinfo/{fd}")) else {
+            continue;
+        };
         text.push_str(&format!(
             "{}{}:{}\n{}",
-            if i == 0 { "" } else { "\n" },
+            if text.is_empty() { "" } else { "\n" },
             fd,
             link.display(),
             info
