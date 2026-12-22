@@ -21,6 +21,18 @@ sudo install target/release/lazarus /usr/local/bin/
 
 `gdb` is only needed if you want to make cores with `gcore`.
 
+## Quick start
+
+`scripts/demo.sh` runs what you see in the recording. It needs gcc, redis and netcat, and it changes `kernel.core_pattern` for the second half and puts it back at the end, so use a test machine or a VM.
+
+```
+sudo apt-get install -y gcc redis-server netcat-openbsd
+sudo sysctl -w kernel.core_pattern=core
+sudo bash scripts/demo.sh
+```
+
+If your cores already go to `systemd-coredump` or `apport`, the `sysctl` line replaces that until the next reboot.
+
 ## Usage
 
 ```
@@ -209,6 +221,7 @@ With the core_pattern hook installed with `-r -k`, `kvserver` was back 4.6 to 8.
 - x86_64 Linux only. The core must come from the same kernel build: the vdso is mapped from the running kernel, and lazarus warns when its bytes differ from the vdso in the core.
 - The executable and libraries must still exist at their old paths and be the same files. lazarus warns when the first page of a mapped binary differs from the copy in the core.
 - Only threads that are in the core come back. Redis's crash handler cancels its `bio` threads before it re-raises the signal, so after a crash redis runs without them: lazy freeing and background `fsync` jobs pile up instead of running. Cores taken with `gcore` or `lazarus dump` keep every thread. If the main thread itself is missing from the core (a `SIGSEGV` sent with `kill` can land on any thread, and redis's handler then cancels the main thread), lazarus says so and the event loop does not come back.
+- `gcore` cores of multithreaded programs can fail on glibc 2.42 or newer with Linux 6.13 or newer. gdb stops copying a thread stack at its guard page, so the core has no thread state. lazarus detects this and refuses; use `lazarus dump PID` instead.
 - Kernel objects that are not in the core or the manifest are not restored: POSIX timers, inotify watches, io_uring, SysV shared memory that was not dumped, memfd contents that were not dumped, and child processes. Established TCP connections cannot be revived; their clients see the connection close.
 - Unwinding out of a crashed handler drops the rest of that request. If the crash left a data structure half updated or a lock held (for example a crash inside `malloc`), the process will misbehave or hang later. lazarus cannot know; `--resume inplace` turns this off.
 - Without a manifest, signal handlers are not known. SIGPIPE is set to ignored in that case because almost every server needs it; `--keep-sigpipe` turns that off.

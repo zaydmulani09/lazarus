@@ -26,6 +26,13 @@ jobs:
         run: cargo build --release
       - name: Diagnose gcore and restore on this runner
         run: sudo bash scripts/ci-diag.sh
+      - name: README quick start
+        run: |
+          sudo env TERM=xterm bash scripts/demo.sh | tee /tmp/demo.log
+          sed -n '/bring it back/,$p' /tmp/demo.log | grep -q 'hello from the dead'
+          grep -q '100002' /tmp/demo.log
+          grep -q 'revived as' /tmp/demo.log
+          sudo sysctl -w kernel.core_pattern=core
       - name: Integration tests
         run: |
           for i in 1 2 3; do
